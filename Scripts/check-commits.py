@@ -18,6 +18,7 @@ TITLE = re.compile(r"(feat|fix|refactor|perf|style|test|docs|build|ci|chore)(\([
 KOREAN = re.compile(r"[ㄱ-ㅎㅏ-ㅣ가-힣]")
 EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)", re.ASCII)
 OPEN_EMAIL = re.compile(r"(^|\.)example(\.(com|org|net))?$|^users\.noreply\.github\.com$|\.(png|svg|jpg)$", re.I)
+PERSON = re.compile(r"(.*?) ?<(.*)>")
 HOME = re.compile(r"(?:/|\\)(?:Users|home)(?:/|\\{1,2})([A-Za-z0-9][\w.-]*)")
 OPEN_HOMES = {"example", "test", "tester", "someone", "user", "me", "Shared"}
 SECRET = re.compile(
@@ -29,6 +30,10 @@ OTP = re.compile(r"otpauth-migration://[^\s\"'`]*data=[\w%+/=-]{20}|otpauth://[^
 OPEN_OTP = {"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "JBSWY3DPEHPK3PXP"}
 # 남의 저작권 표시에는 그 사람의 메일이 들어 있다.
 NOTICES = {"LICENSE", "THIRD_PARTY_NOTICES.md"}
+# 그림은 읽을 수 있는 글(만든 사람, 파일 위치)만 본다. 보이는 내용은 사람이 본다.
+PICTURES = (".png", ".ico")
+# --text가 없으면 글이 아니라고 판단한 파일의 내용이 나오지 않는다.
+DIFF = ("--text", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color")
 
 
 def git(*arguments):
@@ -55,18 +60,18 @@ def problems(text, words, allows_email=False):
 
 def in_diff(diff, words):
     path = ""
-    in_lines = False
+    is_content = False
     # splitlines()는 줄 안에 든 다른 구분 문자에서도 나눠, 그 뒤가 더한 줄로 보이지 않는다.
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
-            in_lines = False
+            is_content = False
             path = line.rpartition(" b/")[2]
             yield from (f"{path}: {problem}" for problem in problems(path, words))
         elif line.startswith("@@ "):
-            in_lines = True
-        elif line.startswith("Binary files ") and not path.endswith(".png") and not line.endswith(" and /dev/null differ"):
-            yield f"{path}: 글이 아닌 파일이라 안을 볼 수 없음"
-        elif in_lines and line.startswith("+"):
+            is_content = True
+        elif is_content and line.startswith("+"):
+            if "\0" in line and not path.endswith(PICTURES):
+                yield f"{path}: 글이 아닌 파일이라 안을 볼 수 없음"
             yield from (f"{path}: {problem}" for problem in problems(line[1:], words, path in NOTICES))
 
 
@@ -78,15 +83,23 @@ def in_message(message, words):
     yield from (f"커밋 메시지: {problem}" for problem in problems(message, words))
 
 
-def in_people(emails):
-    return (f"작성자 메일 {email}" for email in sorted(set(emails)) if not email.endswith("@users.noreply.github.com"))
+def in_people(people, words):
+    for name, email in people:
+        if not email.endswith("@users.noreply.github.com"):
+            yield f"작성자 메일 {email}"
+        yield from (f"작성자 이름: {problem}" for problem in problems(name, words))
 
 
 def check_message(file, words):
-    message = "\n".join(line for line in Path(file).read_text().splitlines() if not line.startswith("#")).strip()
-    people = [re.search(r"<(.*)>", git("var", name))[1] for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")]
-    diff = git("diff", "--cached", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color")
-    return [*in_message(message, words), *in_people(people), *in_diff(diff, words)]
+    message = "\n".join(line for line in Path(file).read_text().split("\n") if not line.startswith("#")).strip()
+    people = [PERSON.match(git("var", name)).groups() for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")]
+    return [*in_message(message, words), *in_people(people, words), *in_diff(git("diff", "--cached", *DIFF), words)]
+
+
+def in_tag(tag, words):
+    header, _, body = git("cat-file", "tag", tag).partition("\n\n")
+    people = [PERSON.match(line.removeprefix("tagger ")).groups() for line in header.split("\n") if line.startswith("tagger ")]
+    return [*in_people(people, words), *problems(body, words)]
 
 
 def check_push(remote, words):
@@ -95,23 +108,21 @@ def check_push(remote, words):
         _, commit, name, _ = line.split()
         if not commit.strip("0"):
             continue
-        found += [f"{name}: {problem}" for problem in problems(name, words)]
-        if git("cat-file", "-t", commit).strip() == "tag":
-            _, _, body = git("cat-file", "tag", commit).partition("\n\n")
-            found += [f"{name}: {problem}" for problem in problems(body, words)]
-        # 다른 원격에만 있는 커밋은 이 원격에 처음 올라가는 것이다.
+        here = [*problems(name, words), *(in_tag(commit, words) if git("cat-file", "-t", commit).strip() == "tag" else [])]
+        found += [f"{name}: {problem}" for problem in here]
+        # 다른 원격에만 있는 커밋은 이 원격에 처음 올라간다.
         for new in git("rev-list", commit, "--not", f"--remotes={remote}").split():
-            message, people, names = git("show", "-s", "--format=%B%x00%ae %ce%x00%an %cn", new).split("\0")
-            found += [f"{new[:7]} 작성자: {problem}" for problem in problems(names, words)]
-            diff = git("show", "--format=", "-m", "--first-parent", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color", new)
-            here = [*in_message(message.strip(), words), *in_people(people.split()), *in_diff(diff, words)]
+            message, *people = git("show", "-s", "--format=%B%x00%an <%ae>%x00%cn <%ce>", new).split("\0")
+            people = [PERSON.match(person).groups() for person in people]
+            diff = git("show", "--format=", "-m", "--first-parent", *DIFF, new)
+            here = [*in_message(message.strip(), words), *in_people(people, words), *in_diff(diff, words)]
             found += [f"{new[:7]} {problem}" for problem in here]
     return found
 
 
 def check_files(words):
     empty = git("hash-object", "-t", "tree", "/dev/null").strip()
-    return list(in_diff(git("diff", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color", empty), words))
+    return list(in_diff(git("diff", *DIFF, empty), words))
 
 
 def main(kind, *arguments):
