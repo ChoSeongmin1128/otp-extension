@@ -27,14 +27,14 @@ async function ask(message) {
 async function open() {
   // 저장 프로그램이 켜지는 동안 기다리지 않게 함께 부른다.
   const asked = ask({}).then((answer) => () => answer.data, (error) => () => { throw error; });
-  const { accounts = [], moved = false } = await local.get(["accounts", "moved"]);
+  const { accounts = [], shared = false } = await local.get(["accounts", "shared"]);
   let data;
   try {
     data = (await asked)();
-    if (!moved) data = await moveToShared(data, accounts);
+    if (!shared) data = await moveToShared(data, accounts);
   } catch (error) {
     const problem = error instanceof StoreError ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
-    if (moved) throw new StoreError(problem);
+    if (shared) throw new StoreError(problem);
     return { accounts, save: saveInBrowser, place: ["이 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
   }
   return { accounts: parse(data), save: (change) => changeShared(data, change), place: `프로필끼리 함께 씀(${SHARED})` };
@@ -47,8 +47,9 @@ async function moveToShared(data, accounts) {
     const stored = new Set(parse(data).map((one) => one.secret));
     if (!accounts.every((one) => stored.has(one.secret))) throw new StoreError("옮긴 계정이 맞지 않음");
   }
-  await local.set({ moved: true });
-  await local.remove("accounts");
+  // 항목만 지우면 크롬의 자료 파일에 키가 그대로 남는다. 모두 비우면 파일이 함께 지워진다.
+  await local.clear();
+  await local.set({ shared: true });
   return data;
 }
 

@@ -30,8 +30,8 @@ async function save(accounts, skipped = [], broken = 0) {
 async function readText(text) {
   if (seen.has(text)) return false;
   const { accounts, skipped, batch } = readQr(text);
-  seen.add(text);
   await save(accounts, skipped);
+  seen.add(text);
   if (!batch || batch.size <= 1) return true;
   const read = batches.get(batch.id) ?? new Set();
   batches.set(batch.id, read.add(batch.index));
@@ -52,7 +52,7 @@ async function scan() {
   try {
     for (const text of await readCodes(video)) finished = (await readText(text)) || finished;
   } catch (error) {
-    if (error instanceof QrError) status.textContent = error.message;
+    status.textContent = error.message;
   }
   if (finished) stopCamera();
   else video.requestVideoFrameCallback(scan);
@@ -100,7 +100,7 @@ async function readFile(file) {
       else await readText(text);
     }
   } catch (error) {
-    report(`${file.name}: ${error instanceof QrError ? error.message : "이미지를 열 수 없음"}`, true);
+    report(`${file.name}: ${error instanceof QrError || error instanceof store.StoreError ? error.message : "이미지를 열 수 없음"}`, true);
   } finally {
     URL.revokeObjectURL(url);
   }

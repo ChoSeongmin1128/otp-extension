@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -90,7 +90,7 @@ test("두 프로필이 같은 계정을 보고, 함께 저장해도 빠지지 �
   assert.equal(seen.length, 21);
   assert.deepEqual(names(await two.read()), seen);
   assert.match((await one.read()).place, /함께 씀/);
-  assert.deepEqual(await one.raw(), { moved: true });
+  assert.deepEqual(await one.raw(), { shared: true });
 });
 
 test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다", async () => {
@@ -105,7 +105,22 @@ test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다
   assert.deepEqual(names(await two.read()), ["개인", "둘 다", "회사"]);
   const { accounts } = await one.read();
   assert.deepEqual(accounts.find((account) => account.issuer === "둘 다").hosts, ["a.test", "b.test"]);
-  assert.deepEqual(await one.raw(), { moved: true });
+  assert.deepEqual(await one.raw(), { shared: true });
+});
+
+test("옮긴 뒤 브라우저의 자료 파일에 키가 남지 않는다", async () => {
+  clear();
+  const one = await profile({ withProgram: false });
+  const account = make("흔적");
+  await one.add([account]);
+  const files = (path) => readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(path, entry.name)) : entry.isFile() ? [join(path, entry.name)] : []));
+  const left = () => files(one.browser.profile).filter((path) => { try { return readFileSync(path).includes(account.secret); } catch { return false; } }).length;
+  for (let wait = 40; wait > 0 && !left(); wait--) await pause(100);
+  assert.notEqual(left(), 0);
+  one.install();
+  assert.deepEqual(names(await one.read()), ["흔적"]);
+  for (let wait = 40; wait > 0 && left(); wait--) await pause(100);
+  assert.equal(left(), 0);
 });
 
 test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그대로 쓴다", { skip: onWindows }, async () => {
@@ -150,7 +165,7 @@ test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴
   assert.doesNotMatch(text, /새로고침하면/);
   const page = await one.browser.open(`chrome-extension://${one.id}/import.html`);
   await page.until(() => document.readyState === "complete");
-  assert.deepEqual(await page.run(() => chrome.storage.local.get()), { moved: true });
+  assert.deepEqual(await page.run(() => chrome.storage.local.get()), { shared: true });
 });
 
 test("옮긴 뒤 프로그램이 없어지면 빈 목록 대신 까닭을 보인다", async () => {
