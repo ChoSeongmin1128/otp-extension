@@ -57,7 +57,12 @@ export function readQr(text) {
 }
 
 function readSetup(url) {
-  const label = decodeURIComponent(url.pathname.replace(/^\//, ""));
+  let label;
+  try {
+    label = decodeURIComponent(url.pathname.replace(/^\//, ""));
+  } catch {
+    throw new QrError("QR의 내용이 깨져 있음");
+  }
   const [prefix, ...rest] = label.split(":");
   const issuer = url.searchParams.get("issuer") || (rest.length ? prefix : "");
   const name = rest.length ? rest.join(":") : label;

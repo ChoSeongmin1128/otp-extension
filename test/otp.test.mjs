@@ -27,7 +27,7 @@ test("사이트의 QR을 읽는다", () => {
 });
 
 test("잘못된 QR을 거절한다", () => {
-  for (const text of ["", "https://example.com", setup("issuer=A"), setup("secret=1890"), setup("secret=JBSWY3DPEHPK3PXP&digits=99"), setup("secret=JBSWY3DPEHPK3PXP&period=0"),
+  for (const text of ["", "https://example.com", setup("issuer=A"), setup("secret=1890"), setup("secret=JBSWY3DPEHPK3PXP").replace("Example", "%E0%A4%A"), setup("secret=JBSWY3DPEHPK3PXP&digits=99"), setup("secret=JBSWY3DPEHPK3PXP&period=0"),
     `${"otpauth"}-migration://offline?data=${encodeURIComponent(btoa("\x0a\x7f\x01"))}`, `${"otpauth"}-migration://offline`]) assert.throws(() => readQr(text), QrError, text);
 });
 
