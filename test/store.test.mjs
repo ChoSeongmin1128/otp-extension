@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { launch, pause } from "./browser.mjs";
+import { launch, pause, testExtension } from "./browser.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-store-"));
 const host = (name) => fileURLToPath(new URL(`../host/${name}`, import.meta.url));
-const describe = (path, id) => JSON.stringify({ name: "otp_extension", description: "test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] });
+const describe = (path, id) => JSON.stringify({ name: "otp_extension_test", description: "test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] });
 
 // 사용자의 키체인은 쓰지 않고, 시험용 키체인 파일을 새로 만들어 쓴다.
 const keychain = join(folder, "test.keychain-db");
@@ -21,20 +21,18 @@ const mac = {
   },
   register(browser, id, path) {
     mkdirSync(join(browser.profile, "NativeMessagingHosts"), { recursive: true });
-    writeFileSync(join(browser.profile, "NativeMessagingHosts/otp_extension.json"), describe(path, id));
+    writeFileSync(join(browser.profile, "NativeMessagingHosts/otp_extension_test.json"), describe(path, id));
   },
   unregister() {},
   clear: () => spawnSync("security", ["delete-generic-password", "-s", "otp-extension", keychain]),
   cleanup: () => spawnSync("security", ["delete-keychain", keychain]),
 };
 
-// 윈도우는 등록하는 자리가 컴퓨터에 하나라, 쓰던 값을 적어 두었다가 되돌린다. 계정 파일은 프로그램 옆에 생겨 시험 폴더에만 남는다.
-const registry = "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\otp_extension";
-const registered = () => spawnSync("reg", ["query", registry, "/ve"], { encoding: "utf8" }).stdout.match(/REG_SZ\s+(.+?)\r?\n/)?.[1];
+// 계정 파일은 프로그램 옆에 생겨 시험 폴더에만 남는다.
+const registry = "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\otp_extension_test";
 const windows = {
   program: join(folder, "store.exe"),
   build() {
-    this.before = registered();
     execFileSync("cmd", ["/c", host("windows/build.cmd"), this.program]);
   },
   register(browser, id, path) {
@@ -44,10 +42,7 @@ const windows = {
   },
   unregister: () => spawnSync("reg", ["delete", registry, "/f"]),
   clear: () => rmSync(join(folder, "accounts.dat"), { force: true }),
-  cleanup() {
-    if (this.before) execFileSync("reg", ["add", registry, "/ve", "/d", this.before, "/f"]);
-    else this.unregister();
-  },
+  cleanup: () => windows.unregister(),
 };
 const onWindows = process.platform === "win32";
 const computer = onWindows ? windows : mac;
@@ -56,7 +51,7 @@ const clear = () => computer.clear();
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const open = [];
 
-const source = fileURLToPath(new URL("../extension", import.meta.url));
+const source = testExtension(folder);
 
 async function profile({ withProgram = true, path: extension = source } = {}) {
   const browser = await launch();
@@ -102,7 +97,7 @@ test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
   await one.add([make("개인"), make("둘 다", { hosts: ["a.test"] })]);
   await two.add([make("둘 다", { hosts: ["b.test"] }), make("회사")]);
-  assert.match((await one.read()).place, /이 브라우저 프로필에만/);
+  assert.match((await one.read()).place, /이 프로필에만/);
   one.install();
   two.install();
   assert.deepEqual(names(await one.read()), ["개인", "둘 다"]);
@@ -121,13 +116,13 @@ test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그�
   one.install(refusing);
   const found = await one.read();
   assert.deepEqual(names(found), ["처음"]);
-  assert.match(found.place, /이 브라우저 프로필에만.*거절/);
+  assert.match(found.place, /이 프로필에만.*거절/);
   assert.equal((await one.raw()).accounts.length, 1);
 });
 
 test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴다", async () => {
   clear();
-  const copy = join(folder, "extension");
+  const copy = join(folder, "older");
   cpSync(source, copy, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
   const older = { ...manifest, permissions: manifest.permissions.filter((name) => name !== "nativeMessaging") };

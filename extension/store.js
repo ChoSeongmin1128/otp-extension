@@ -4,7 +4,7 @@ const { local } = chrome.storage;
 export class StoreError extends Error {}
 
 // 프로필끼리 함께 쓰는 저장 프로그램이 있는 운영체제와, 그 프로그램이 저장하는 곳.
-const SHARED = { Mac: "맥의 키체인", Win: "윈도우 계정으로 암호화한 파일" }[navigator.platform.slice(0, 3)];
+const SHARED = { Mac: "맥의 키체인", Win: "암호화된 파일" }[navigator.platform.slice(0, 3)];
 // 확장 폴더가 바뀌어도 권한은 확장을 새로고침해야 늘어난다.
 export const needsReload = !chrome.runtime.sendNativeMessage;
 
@@ -20,17 +20,19 @@ async function ask(message) {
 // 저장 프로그램이 있으면 프로필끼리 함께 쓰는 곳을, 없으면 이 브라우저의 저장소를 쓴다.
 // 한 번 함께 쓰는 곳으로 옮긴 뒤에는 돌아가지 않는다. 돌아가면 프로필마다 계정이 달라진다.
 async function open() {
+  // 저장 프로그램이 켜지는 동안 기다리지 않게 함께 부른다.
+  const asked = ask({}).then((answer) => () => answer.data, (error) => () => { throw error; });
   const { accounts = [], moved = false } = await local.get(["accounts", "moved"]);
   let data;
   try {
-    ({ data } = await ask({}));
+    data = (await asked)();
     if (!moved) data = await moveToShared(data, accounts);
   } catch (error) {
     const problem = error instanceof StoreError ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
     if (moved) throw new StoreError(problem);
-    return { accounts, save: saveInBrowser, place: ["이 브라우저 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
+    return { accounts, save: saveInBrowser, place: ["이 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
   }
-  return { accounts: parse(data), save: (change) => changeShared(data, change), place: `${SHARED}에 저장되고, 이 컴퓨터의 프로필끼리 함께 씀` };
+  return { accounts: parse(data), save: (change) => changeShared(data, change), place: `프로필끼리 함께 씀(${SHARED})` };
 }
 
 async function moveToShared(data, accounts) {

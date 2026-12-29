@@ -203,7 +203,7 @@ function showSettings() {
     menuRow("phone", "폰으로 옮기기", "Google Authenticator로 읽는 QR", showPhone),
     menuRow("save", "암호화된 파일로 내보내기", "", showBackup),
     menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))),
-    h("p", { className: "form message" }, `계정은 ${place}`));
+    h("p", { className: "form message" }, place));
 }
 
 function showBackup() {

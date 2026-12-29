@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { codeFor, phoneLinks, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
 import { qrModules } from "../extension/qr-draw.js";
-import { launch, pause } from "./browser.mjs";
+import { launch, pause, testExtension } from "./browser.mjs";
 
 // 크롬의 QR 읽기는 맥에만 있다. 윈도우에서는 계정을 바로 넣고 나머지를 시험한다.
 const qr = { skip: process.platform !== "darwin" };
@@ -56,7 +56,7 @@ before(async () => {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   port = server.address().port;
   browser = await launch(["--host-resolver-rules=MAP *.test 127.0.0.1", "--ignore-certificate-errors", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${fakeCamera(phoneLinks(fromPhone)[0].link)}`]);
-  ({ id } = await browser.send("Extensions.loadUnpacked", { path: fileURLToPath(new URL("../extension", import.meta.url)) }));
+  ({ id } = await browser.send("Extensions.loadUnpacked", { path: testExtension(folder) }));
   if (!qr.skip) return;
   const page = await extensionPage("import.html");
   await page.run(async (accounts) => { await (await import("./store.js")).add(accounts); }, [...fromPhone, onPage]);

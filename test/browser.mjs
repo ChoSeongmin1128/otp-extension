@@ -1,11 +1,24 @@
 // 화면에 뜨지 않는 시험용 크롬. 프로필은 매번 새로 만들고 끝나면 지운다.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const CHROME = process.env.CHROME || (process.platform === "win32" ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 export const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// 저장 프로그램의 이름을 바꾼 사본. 시험이 사용자가 쓰는 계정에 닿지 않게 한다.
+export function testExtension(folder) {
+  const copy = join(folder, "extension");
+  cpSync(fileURLToPath(new URL("../extension", import.meta.url)), copy, { recursive: true });
+  const store = join(copy, "store.js");
+  const source = readFileSync(store, "utf8");
+  const renamed = source.replace('HOST = "otp_extension"', 'HOST = "otp_extension_test"');
+  if (renamed === source) throw new Error("저장 프로그램의 이름을 바꾸지 못함");
+  writeFileSync(store, renamed);
+  return copy;
+}
 
 export async function launch(flags = []) {
   const profile = mkdtempSync(join(tmpdir(), "otp-extension-"));
