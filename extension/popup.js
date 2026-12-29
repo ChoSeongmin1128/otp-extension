@@ -202,8 +202,53 @@ function showBackup() {
 }
 
 function showManage() {
-  show(titleBar("계정 관리", showSettings), accounts.length ? accounts.map((account) => menuRow("back", account.issuer, account.name, () => showAccount(account))) : h("p", { className: "empty" }, "저장한 계정이 없음"));
-  for (const row of document.querySelectorAll("button.row > svg")) row.remove();
+  show(titleBar("계정 관리", showSettings), accounts.length ? h("div", {}, accounts.map(manageRow)) : h("p", { className: "empty" }, "저장한 계정이 없음"));
+}
+
+function manageRow(account) {
+  const grip = h("button", { className: "grip", type: "button", title: "끌어서 순서 변경", ariaLabel: `${account.issuer} 순서 변경, 위아래 화살표로 이동` }, icon("grip"));
+  const row = h("div", { className: "item" }, grip, h("button", { className: "row", type: "button", onclick: () => showAccount(account) }, label(account)));
+  row.dataset.id = account.id;
+
+  const save = async () => {
+    const order = new Map([...row.parentElement.children].map(({ dataset }, index) => [dataset.id, index]));
+    accounts = await store.update((all) => all.toSorted((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || 0));
+  };
+  // 끌리는 줄을 옮기면 마우스와 초점을 놓치므로, 나머지 줄을 옮긴다.
+  const moveTo = (target) => {
+    const rows = [...row.parentElement.children];
+    const from = rows.indexOf(row);
+    if (target < from) row.after(...rows.slice(Math.max(target, 0), from));
+    else row.before(...rows.slice(from + 1, target + 1));
+  };
+  const finish = () => {
+    if (!row.classList.contains("dragging")) return;
+    row.classList.remove("dragging");
+    save();
+  };
+  grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    grip.setPointerCapture(event.pointerId);
+    row.classList.add("dragging");
+  });
+  grip.addEventListener("pointermove", ({ clientY }) => {
+    if (!row.classList.contains("dragging")) return;
+    const edge = row.offsetHeight;
+    if (clientY > innerHeight - edge) document.body.scrollBy(0, edge / 4);
+    if (clientY < edge * 2) document.body.scrollBy(0, -edge / 4);
+    const over = [...row.parentElement.children].findIndex((other) => { const { top, bottom } = other.getBoundingClientRect(); return clientY >= top && clientY < bottom; });
+    if (over >= 0) moveTo(over);
+  });
+  grip.addEventListener("lostpointercapture", finish);
+  grip.addEventListener("keydown", (event) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    moveTo([...row.parentElement.children].indexOf(row) + step);
+    row.scrollIntoView({ block: "nearest" });
+    save();
+  });
+  return row;
 }
 
 function showAccount(account) {

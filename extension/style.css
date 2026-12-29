@@ -65,6 +65,12 @@ button.row:hover, label.row:hover { background: var(--fill); }
 .row .code small { display: inline; }
 .row > svg { width: 16px; height: 16px; color: var(--soft); }
 .row input { width: 17px; height: 17px; accent-color: var(--accent); }
+.item { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--back); }
+.item .row { border: 0; padding-left: 4px; }
+.grip { width: 34px; display: grid; place-items: center; color: var(--soft); cursor: grab; touch-action: none; }
+.grip svg { width: 16px; height: 16px; stroke-width: 3; }
+.dragging { background: var(--tint); box-shadow: 0 4px 14px #0004; position: relative; z-index: 1; }
+.dragging .grip { cursor: grabbing; }
 .menu svg { color: var(--accent-text); width: 20px; height: 20px; }
 .menu .row { border: 0; }
 .empty { padding: 28px 20px; text-align: center; color: var(--soft); }

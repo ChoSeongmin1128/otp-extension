@@ -280,6 +280,28 @@ test("내보낸 파일은 비밀번호로만 열린다", async () => {
   assert.match(result.short, /15자/);
 });
 
+test("계정 관리에서 끌거나 화살표로 순서를 바꾼다", async () => {
+  const names = async () => (await stored()).map((account) => account.issuer);
+  const before = await names();
+  // 화면 없는 크롬은 확장 창에 마우스를 보내지 못해 탭으로 연다.
+  const popup = await extensionPage("popup.html");
+  await popup.until(() => document.body.childElementCount > 1);
+  await click(popup, "설정");
+  await click(popup, "계정 관리");
+  const spots = await popup.run(() => [...document.querySelectorAll(".grip")].map((grip) => { const { x, y, width, height } = grip.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; }));
+  const mouse = (type, { x, y }) => popup.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  await mouse("mousePressed", spots[3]);
+  for (const spot of [spots[2], spots[1], spots[0]]) await mouse("mouseMoved", spot);
+  await mouse("mouseReleased", spots[0]);
+  await popup.until(() => !document.querySelector(".dragging"));
+  await pause(150);
+  const dragged = [before[3], ...before.slice(0, 3)];
+  assert.deepEqual(await names(), dragged);
+  await popup.run(() => { const [first] = document.querySelectorAll(".grip"); for (let step = 0; step < 3; step++) first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+  await pause(200);
+  assert.deepEqual(await names(), before);
+});
+
 test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () => {
   await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder });
   const before = await stored();
