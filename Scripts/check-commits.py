@@ -23,6 +23,9 @@ OPEN_HOMES = {"example", "test", "tester", "someone", "user", "me", "Shared"}
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY|sk-ant-[a-z]+\d\d-[\w-]{60}|sk-proj-[\w-]{40}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{40}"
     r"|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|GOCSPX-[\w-]{20}|ya29\.[\w-]{20}|eyJ[\w-]{20,}\.eyJ[\w-]{20,}\.[\w-]{20}")
+# 인증 키. 시험에는 RFC 6238 부록 B의 키와 널리 쓰이는 예시 키만 쓴다. 옮기기 QR의 내용은 시험 코드에서 만든다.
+OTP = re.compile(r"otpauth-migration://[^\s\"'`]*data=[\w%+/=-]{20}|otpauth://[^\s\"'`]*secret=([A-Z2-7]{8,})", re.I)
+OPEN_OTP = {"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "JBSWY3DPEHPK3PXP"}
 # 남의 저작권 표시에는 그 사람의 메일이 들어 있다.
 NOTICES = {"LICENSE", "THIRD_PARTY_NOTICES.md"}
 
@@ -41,6 +44,8 @@ def private_words():
 def problems(text, words, allows_email=False):
     if SECRET.search(text):
         yield "키나 토큰"
+    if any((match[1] or "").upper() not in OPEN_OTP for match in OTP.finditer(text)):
+        yield "인증 키"
     if not allows_email:
         yield from (f"메일 {match[0]}" for match in EMAIL.finditer(text) if not OPEN_EMAIL.search(match[1]) and match[0] != "git@github.com")
     yield from (f"홈 폴더 {match[0]}" for match in HOME.finditer(text) if match[1] not in OPEN_HOMES)
