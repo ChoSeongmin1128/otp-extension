@@ -78,7 +78,8 @@ function join(all, added) {
   const accounts = all.map((one) => ({ ...one }));
   let count = 0;
   for (const one of added) {
-    const same = accounts.find((other) => other.secret === one.secret && other.issuer === one.issuer && other.name === one.name);
+    // 앱마다 이름을 다르게 적으므로 키가 같으면 같은 계정으로 본다.
+    const same = accounts.find((other) => other.secret === one.secret);
     if (same) same.hosts = [...new Set([...same.hosts, ...one.hosts])];
     else {
       accounts.push({ ...one, id: crypto.randomUUID() });

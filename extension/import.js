@@ -1,5 +1,5 @@
 import { readBackup } from "./backup.js";
-import { QrError, readQr } from "./otp.js";
+import { QrError, readLines, readQr } from "./otp.js";
 import { readCodes, readImage } from "./qr.js";
 import * as store from "./store.js";
 import { form, h, password } from "./ui.js";
@@ -21,10 +21,10 @@ const CAMERA_PROBLEMS = {
 
 const report = (text, bad = false) => results.prepend(h("li", { className: bad ? "message bad" : "" }, text));
 
-async function save(accounts, skipped = []) {
+async function save(accounts, skipped = [], broken = 0) {
   const { count } = await store.add(accounts);
   const same = accounts.length - count;
-  report([count && `${count}개 추가됨`, same && `${same}개는 이미 있음`, skipped.length && `지원하지 않는 방식이라 뺀 계정: ${skipped.join(", ")}`].filter(Boolean).join(", ") || "가져올 계정이 없음", skipped.length > 0);
+  report([count && `${count}개 추가됨`, same && `${same}개는 이미 있음`, skipped.length && `지원하지 않는 방식이라 뺀 계정: ${skipped.join(", ")}`, broken && `읽지 못한 줄 ${broken}개`].filter(Boolean).join(", ") || "가져올 계정이 없음", skipped.length + broken > 0);
 }
 
 async function readText(text) {
@@ -85,7 +85,12 @@ function askPassword(file, text) {
 }
 
 async function readFile(file) {
-  if (!file.type.startsWith("image/")) return askPassword(file, await file.text());
+  if (!file.type.startsWith("image/")) {
+    const text = await file.text();
+    if (!/^otpauth/m.test(text)) return askPassword(file, text);
+    const { accounts, skipped, broken } = readLines(text);
+    return save(accounts, skipped, broken).catch((error) => report(`${file.name}: ${error.message}`, true));
+  }
   const url = URL.createObjectURL(file);
   try {
     const texts = await readImage(url);

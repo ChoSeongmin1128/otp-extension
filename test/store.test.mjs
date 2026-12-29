@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { toBase32 } from "../extension/otp.js";
 import { launch, pause, testExtension } from "./browser.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-store-"));
@@ -48,7 +49,7 @@ const onWindows = process.platform === "win32";
 const computer = onWindows ? windows : mac;
 const { program } = computer;
 const clear = () => computer.clear();
-const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
+const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: toBase32(new TextEncoder().encode(`made up ${issuer}`)), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const open = [];
 
 const source = testExtension(folder);
@@ -176,7 +177,7 @@ test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: o
   execFileSync("sh", ["-c", `sed 's/calledByBrowser())/calledByBrowser() \\&\\& 0)/' '${host("mac/main.m")}' > '${folder}/other.m' && xcrun clang -fobjc-arc '-DTEST_KEYCHAIN="${keychain}"' -framework Foundation -framework Security '${folder}/other.m' -o '${other}'`]);
   const stolen = execFileSync(other, { input: Buffer.concat([head, message]) }).subarray(4).toString();
   assert.match(stolen, /error/);
-  assert.doesNotMatch(stolen, /JBSWY3DPEHPK3PXP/);
+  assert.equal(stolen.includes(make("처음").secret), false);
 });
 
 test("윈도우의 저장 파일에는 계정이 그대로 보이지 않는다", { skip: !onWindows }, async () => {

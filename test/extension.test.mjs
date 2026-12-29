@@ -312,6 +312,19 @@ test("계정 관리에서 끌거나 화살표로 순서를 바꾼다", async () 
   assert.deepEqual(await names(), before);
 });
 
+test("다른 확장이 내보낸 글에서 없는 계정만 더한다", async () => {
+  const before = await stored();
+  const page = await extensionPage("import.html");
+  await page.run((content) => {
+    const files = new DataTransfer();
+    files.items.add(new File([content], "authenticator.txt", { type: "text/plain" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
+  }, [make("다른 이름", { secret: fromPhone[0].secret }), make("새 계정")].map((account) => phoneLinks([account])[0].link).join("\n"));
+  await page.until(() => document.querySelector(".results").innerText.includes("1개 추가됨, 1개는 이미 있음"));
+  assert.deepEqual((await stored()).map((account) => account.issuer), [...before.map((account) => account.issuer), "새 계정"]);
+  await page.run((list) => chrome.storage.local.set({ accounts: list }), before);
+});
+
 test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () => {
   await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder });
   const before = await stored();

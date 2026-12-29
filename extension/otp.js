@@ -56,6 +56,21 @@ export function readQr(text) {
   throw new QrError("인증 코드용 QR이 아님");
 }
 
+// 한 줄에 계정 하나씩 적힌 글. 읽지 못한 줄은 수만 알린다.
+export function readLines(text) {
+  const read = { accounts: [], skipped: [], broken: 0 };
+  for (const line of text.split(/\r?\n/).filter((one) => one.trim())) {
+    try {
+      const { accounts, skipped } = readQr(line.trim());
+      read.accounts.push(...accounts);
+      read.skipped.push(...skipped);
+    } catch {
+      read.broken += 1;
+    }
+  }
+  return read;
+}
+
 function readSetup(url) {
   let label;
   try {
@@ -64,8 +79,10 @@ function readSetup(url) {
     throw new QrError("QR의 내용이 깨져 있음");
   }
   const [prefix, ...rest] = label.split(":");
-  const issuer = url.searchParams.get("issuer") || (rest.length ? prefix : "");
-  const name = rest.length ? rest.join(":") : label;
+  const given = url.searchParams.get("issuer") || "";
+  // 인증 도구는 이름 뒤에 「::주소」를 붙여 적기도 한다.
+  const issuer = given.split("::")[0] || (rest.length ? prefix : "");
+  const name = given && label.startsWith(`${given}:`) ? label.slice(given.length + 1) : rest.length ? rest.join(":") : label;
   if (url.host.toLowerCase() !== "totp") return { accounts: [], skipped: [label] };
   const secret = (url.searchParams.get("secret") || "").replace(/[\s=-]/g, "").toUpperCase();
   if (!fromBase32(secret).length) throw new QrError("QR에 키가 없음");

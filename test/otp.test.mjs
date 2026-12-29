@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codeFor, fromBase32, QrError, phoneLinks, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
+import { codeFor, fromBase32, QrError, phoneLinks, readLines, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
 
 const setup = (query, label = "Example:tester") => `${"otpauth"}://totp/${encodeURIComponent(label)}?${query}`;
 const seed = (length) => toBase32(new TextEncoder().encode("1234567890".repeat(7).slice(0, length)));
@@ -29,6 +29,17 @@ test("사이트의 QR을 읽는다", () => {
 test("잘못된 QR을 거절한다", () => {
   for (const text of ["", "https://example.com", setup("issuer=A"), setup("secret=1890"), setup("secret=JBSWY3DPEHPK3PXP").replace("Example", "%E0%A4%A"), setup("secret=JBSWY3DPEHPK3PXP&digits=99"), setup("secret=JBSWY3DPEHPK3PXP&period=0"),
     `${"otpauth"}-migration://offline?data=${encodeURIComponent(btoa("\x0a\x7f\x01"))}`, `${"otpauth"}-migration://offline`]) assert.throws(() => readQr(text), QrError, text);
+});
+
+test("인증 도구가 내보낸 글을 읽는다", () => {
+  const line = (label, query, type = "totp") => `${"otpauth"}://${type}/${label}?${query}`;
+  const { accounts, skipped, broken } = readLines([
+    line("Example:한글 이름", "secret=JBSWY3DPEHPK3PXP&issuer=Example"),
+    line("Site::site.test:me@example.com", "secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Site::site.test&digits=8"),
+    line("이름만", "secret=JBSWY3DPEHPK3PXP"), line("Old:me", "secret=JBSWY3DPEHPK3PXP&counter=3", "hotp"), "읽지 못할 줄", "",
+  ].join("\r\n"));
+  assert.deepEqual(accounts.map(({ issuer, name, digits }) => [issuer, name, digits]), [["Example", "한글 이름", 6], ["Site", "me@example.com", 8], ["이름만", "", 6]]);
+  assert.deepEqual([skipped, broken], [["Old:me"], 1]);
 });
 
 test("횟수로 바뀌는 코드는 건너뛰고 이름을 알린다", () => {
