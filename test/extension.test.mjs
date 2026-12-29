@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { codeFor, phoneLinks, readQr, toBase32 } from "../extension/otp.js";
+import { codeFor, phoneLinks, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
 import { qrModules } from "../extension/qr-draw.js";
 import { launch, pause } from "./browser.mjs";
 
@@ -202,6 +202,7 @@ test("나머지 계정은 이름만 보이고, 누르면 코드가 보인다", a
   const page = await visit("/none");
   const popup = await page.popup();
   assert.doesNotMatch((await text(popup)).replaceAll(" ", ""), new RegExp(await codeFor(fromPhone[2])));
+  assert.equal(Math.abs(Number(await popup.run(() => document.querySelector(".clock").innerText)) - secondsLeft({ period: 30 })) % 29 <= 1, true);
   await click(popup, "Other");
   const shown = await popup.until(() => [...document.querySelectorAll(".row .code:not([hidden])")].map((one) => one.innerText).join(""));
   await assertCode(shown, fromPhone[2]);

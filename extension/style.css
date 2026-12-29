@@ -43,6 +43,11 @@ html:has(> .popup) { overflow: hidden; }
 .search input { width: 100%; border: 0; background: none; outline: none; color: var(--text); font-size: 13px; }
 .search:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
 
+.clock { width: 28px; height: 28px; margin: 0 2px 0 4px; flex: none; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(var(--accent-text) var(--left), var(--line) 0); }
+.clock span { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--back); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.clock.hurry { background: conic-gradient(var(--danger) var(--left), var(--line) 0); }
+.clock.hurry span { color: var(--danger); }
+
 .site { padding: 12px 14px 14px; background: var(--tint); border-block: 1px solid var(--line); }
 .site + .site { border-top: 0; }
 .site > div:not([class]) > small { margin-left: 6px; font-size: 14px; }

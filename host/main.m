@@ -1,0 +1,103 @@
+// 브라우저 프로필끼리 계정을 함께 쓰게, 맥의 키체인에 항목 하나를 두고 읽고 쓴다.
+// 브라우저가 부를 때만 켜지고 한 번 답하면 끝난다.
+#import <Foundation/Foundation.h>
+#import <Security/Security.h>
+#include <mach-o/dyld.h>
+#include <sys/file.h>
+
+// ego(Citro Labs)와 크롬(Google)의 서명. 다른 프로그램이 이 프로그램을 불러 키를 꺼내지 못하게 한다.
+static NSString *const kBrowsers = @"anchor apple generic and (certificate leaf[subject.OU] = \"JGQLC6YQYJ\" or certificate leaf[subject.OU] = \"EQHXZ8M8AV\")";
+
+static BOOL calledByBrowser(void) {
+  SecCodeRef code = NULL;
+  SecRequirementRef requirement = NULL;
+  NSDictionary *parent = @{(__bridge id)kSecGuestAttributePid : @(getppid())};
+  return SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)parent, kSecCSDefaultFlags, &code) == errSecSuccess &&
+         SecRequirementCreateWithString((__bridge CFStringRef)kBrowsers, kSecCSDefaultFlags, &requirement) == errSecSuccess &&
+         SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
+}
+
+static NSMutableDictionary *item(void) {
+  NSMutableDictionary *query = [@{
+    (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService : @"otp-extension",
+    (__bridge id)kSecAttrAccount : @"accounts",
+  } mutableCopy];
+#ifdef TEST_KEYCHAIN
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  SecKeychainRef keychain = NULL;
+  if (SecKeychainOpen(TEST_KEYCHAIN, &keychain) != errSecSuccess || SecKeychainUnlock(keychain, 4, "test", true) != errSecSuccess) exit(1);
+  SecKeychainSetUserInteractionAllowed(false);
+  query[(__bridge id)kSecMatchSearchList] = @[ (__bridge id)keychain ];
+#pragma clang diagnostic pop
+#endif
+  return query;
+}
+
+static OSStatus readItem(NSString **data) {
+  NSMutableDictionary *query = item();
+  query[(__bridge id)kSecReturnData] = @YES;
+  CFTypeRef found = NULL;
+  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
+  *data = status == errSecSuccess ? [[NSString alloc] initWithData:CFBridgingRelease(found) encoding:NSUTF8StringEncoding] : @"";
+  return status == errSecItemNotFound ? errSecSuccess : status;
+}
+
+static OSStatus writeItem(NSString *data) {
+  NSDictionary *value = @{(__bridge id)kSecValueData : [data dataUsingEncoding:NSUTF8StringEncoding]};
+  OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)item(), (__bridge CFDictionaryRef)value);
+  if (status != errSecItemNotFound) return status;
+  NSMutableDictionary *added = item();
+  NSArray *keychains = added[(__bridge id)kSecMatchSearchList];
+  [added removeObjectForKey:(__bridge id)kSecMatchSearchList];
+  if (keychains) added[(__bridge id)kSecUseKeychain] = keychains.firstObject;
+  added[(__bridge id)kSecAttrLabel] = @"인증 코드 확장";
+  [added addEntriesFromDictionary:value];
+  return SecItemAdd((__bridge CFDictionaryRef)added, NULL);
+}
+
+// 두 프로필이 함께 저장할 때 차례를 지키게, 이 프로그램 파일을 잠근다.
+static void waitForTurn(void) {
+  char path[PATH_MAX];
+  uint32_t size = sizeof path;
+  int file = _NSGetExecutablePath(path, &size) == 0 ? open(path, O_RDONLY) : -1;
+  if (file < 0 || flock(file, LOCK_EX) != 0) exit(1);
+}
+
+static NSDictionary *failure(OSStatus status) {
+  NSString *reason = CFBridgingRelease(SecCopyErrorMessageString(status, NULL));
+  return @{@"error" : [NSString stringWithFormat:@"%@ (%d)", reason ?: @"", (int)status]};
+}
+
+static NSDictionary *answer(NSDictionary *message) {
+  if (!calledByBrowser()) return @{@"error" : @"허용하지 않은 프로그램이 부름"};
+  NSString *next = message[@"next"];
+  if (next) waitForTurn();
+  NSString *current = nil;
+  OSStatus status = readItem(&current);
+  if (status != errSecSuccess) return failure(status);
+  if (!next) return @{@"data" : current};
+  if (![current isEqualToString:message[@"previous"]]) return @{@"changed" : @YES};
+  status = writeItem(next);
+  return status == errSecSuccess ? @{@"data" : next} : failure(status);
+}
+
+int main(void) {
+  @autoreleasepool {
+    NSFileHandle *input = NSFileHandle.fileHandleWithStandardInput;
+    uint32_t size = 0;
+    NSData *head = [input readDataOfLength:sizeof size];
+    if (head.length != sizeof size) return 1;
+    [head getBytes:&size length:sizeof size];
+    NSData *body = [input readDataOfLength:size];
+    NSDictionary *message = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+    if (body.length != size || ![message isKindOfClass:NSDictionary.class]) return 1;
+    NSData *reply = [NSJSONSerialization dataWithJSONObject:answer(message) options:0 error:NULL];
+    size = (uint32_t)reply.length;
+    NSMutableData *output = [NSMutableData dataWithBytes:&size length:sizeof size];
+    [output appendData:reply];
+    [NSFileHandle.fileHandleWithStandardOutput writeData:output];
+  }
+  return 0;
+}

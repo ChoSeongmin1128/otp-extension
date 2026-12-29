@@ -6,6 +6,7 @@ import { form, h, icon, password } from "./ui.js";
 
 let accounts = [];
 let site = { host: "" };
+let place = "";
 let ticks = [];
 let timer = 0;
 
@@ -43,6 +44,22 @@ function liveCode(account, element, draw) {
   ticks.push({ element, refresh });
 }
 
+// 거의 모든 계정이 30초마다 함께 바뀌므로 하나만 둔다. 주기가 다른 계정은 코드 옆에 따로 적는다.
+const COMMON_PERIOD = 30;
+const HURRY = 5;
+
+function clock() {
+  const number = h("span");
+  const ring = h("div", { className: "clock", role: "timer", title: "새 코드까지 남은 시간" }, number);
+  ticks.push({ element: ring, refresh: () => {
+    const seconds = secondsLeft({ period: COMMON_PERIOD });
+    number.textContent = seconds;
+    ring.style.setProperty("--left", `${(seconds / COMMON_PERIOD) * 100}%`);
+    ring.classList.toggle("hurry", seconds <= HURRY);
+  } });
+  return ring;
+}
+
 const copy = async (account) => navigator.clipboard.writeText(await codeFor(account));
 
 function siteCard(account, isFirst) {
@@ -52,7 +69,7 @@ function siteCard(account, isFirst) {
   const message = h("p", { className: "message", hidden: true, role: "status" });
   liveCode(account, number, (code, seconds) => {
     number.textContent = code;
-    left.textContent = `${seconds}초`;
+    left.textContent = account.period === COMMON_PERIOD ? "" : `${seconds}초`;
     time.style.transform = `scaleX(${seconds / account.period})`;
   });
   const say = (text) => { message.textContent = text; message.hidden = false; };
@@ -144,7 +161,7 @@ function showList(note = "") {
     target?.click();
   });
   show(
-    h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search),
+    h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search), accounts.length > 0 && clock(),
       iconButton("add", "계정 추가", showAdd), iconButton("settings", "설정", showSettings)),
     ...(note ? [h("p", { className: "unlinked", role: "status" }, note)] : []),
     ...cards, ...rows.map(([, row]) => row), none,
@@ -184,7 +201,8 @@ function showSettings() {
     menuRow("list", "계정 관리", "", showManage),
     menuRow("phone", "폰으로 옮기기", "Google Authenticator로 읽는 QR", showPhone),
     menuRow("save", "암호화된 파일로 내보내기", "", showBackup),
-    menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))));
+    menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))),
+    h("p", { className: "form message" }, place));
 }
 
 function showBackup() {
@@ -287,5 +305,12 @@ async function showPhoneQr(links, at = 0) {
   document.body.classList.add("wide");
 }
 
-[accounts, site] = await Promise.all([store.read(), currentSite()]);
-showList();
+try {
+  const [found, tab] = await Promise.all([store.read(), currentSite()]);
+  ({ accounts } = found);
+  place = found.shared ? "계정은 맥의 키체인에 저장되고, 이 맥의 프로필끼리 함께 씀" : found.problem || "계정은 이 브라우저 프로필에만 저장됨";
+  site = tab;
+  showList();
+} catch (error) {
+  show(h("p", { className: "form message bad", role: "alert" }, error.message));
+}

@@ -59,7 +59,7 @@ export async function launch(flags = []) {
     };
   };
   return {
-    send, attach,
+    profile, send, attach,
     open: async (url) => attach((await send("Target.createTarget", { url })).targetId),
     targets: async (type) => (await send("Target.getTargets", { filter: [{ type }] })).targetInfos,
     async close() {
