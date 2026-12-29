@@ -1,11 +1,9 @@
 import { MIN_PASSWORD, writeBackup } from "./backup.js";
 import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
-import { currentSite, fill } from "./page.js";
 import * as store from "./store.js";
 import { form, h, icon, password } from "./ui.js";
 
 let accounts = [];
-let site = { host: "" };
 let place = "";
 let ticks = [];
 let timer = 0;
@@ -62,87 +60,6 @@ function clock() {
 
 const copy = async (account) => navigator.clipboard.writeText(await codeFor(account));
 
-function siteCard(account, isFirst) {
-  const number = h("span");
-  const left = h("small");
-  const time = h("i");
-  const message = h("p", { className: "message", hidden: true, role: "status" });
-  liveCode(account, number, (code, seconds) => {
-    number.textContent = code;
-    left.textContent = account.period === COMMON_PERIOD ? "" : `${seconds}초`;
-    time.style.transform = `scaleX(${seconds / account.period})`;
-  });
-  const say = (text) => { message.textContent = text; message.hidden = false; };
-  return h("section", { className: "site" },
-    h("div", { className: "host" }, site.host), label(account),
-    h("div", { className: "code" }, number, left), h("div", { className: "time" }, time),
-    h("div", { className: "actions" },
-      h("button", { className: "main", type: "button", id: isFirst ? "enter" : "", onclick: () => fillOrCopy(account, say) }, "채우기", isFirst && h("kbd", {}, "Enter")),
-      h("button", { className: "plain", type: "button", onclick: async () => { await copy(account); say("복사됨"); } }, icon("copy"), "복사")),
-    message);
-}
-
-async function fillOrCopy(account, say) {
-  // 연 뒤에 다른 화면에서 지우거나 연결을 끊었을 수 있어 다시 읽는다.
-  ({ accounts } = await store.read());
-  const current = accounts.find((one) => one.id === account.id && one.hosts.includes(site.host));
-  if (!current) return showList("그사이 연결이 바뀌어 채우지 않음");
-  let filled;
-  try {
-    filled = await fill(site, await codeFor(current));
-  } catch {
-    // 가짜 페이지로 바뀐 것일 수 있어, 붙여 넣지 않게 복사도 하지 않는다.
-    return showList("페이지가 바뀌었거나 채울 수 없는 페이지라 채우지 않음");
-  }
-  if (filled) return window.close();
-  await copy(account);
-  say("입력 칸을 찾지 못해 복사함");
-}
-
-// 도메인의 이름과 계정의 이름이 같은지 본다. github.evil.com의 github처럼 앞에 붙인 이름은 누구나 만들 수 있어 보지 않는다.
-// someone.github.io처럼 서비스가 이용자에게 나눠 주는 주소는 .com이 아닌 곳에 많아, 그런 곳은 앞에 붙인 이름이 없을 때만 권한다.
-function nameMatches(account) {
-  const labels = site.host.split(":")[0].split(".");
-  const twoPart = labels.length > 2 && labels.at(-1).length === 2 && /^(co|com|or|org|go|gov|ne|net|ac|edu|re|pe)$/.test(labels.at(-2));
-  const own = labels.slice(twoPart ? -3 : -2);
-  const isShared = !twoPart && labels.at(-1) !== "com" && labels.length > 2 && labels[0] !== "www";
-  const words = account.issuer.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return own.length > 1 && !isShared && [words.join(""), words.join("-")].includes(own[0]);
-}
-
-async function link(account) {
-  accounts = await store.updateOne(account.id, (one) => [{ ...one, hosts: [...new Set([...one.hosts, site.host])] }]);
-  return accounts.find((one) => one.id === account.id);
-}
-
-// 가짜 사이트에서 무심코 연결하지 않게, 계정을 미리 골라 두지 않고 Enter로도 연결하지 않는다.
-function linkCard(candidates) {
-  let chosen = null;
-  const button = h("button", { className: "main", type: "button", disabled: true, onclick: async () => {
-    const account = await link(chosen);
-    await fillOrCopy(account, showList);
-  } }, "연결하고 채우기");
-  const picks = candidates.map((account) => h("label", { className: "row" }, h("input", { type: "radio", name: "account", onchange: () => { chosen = account; button.disabled = false; } }), label(account)));
-  return h("section", { className: "site" },
-    h("div", { className: "address" }, site.host), h("p", { className: "message" }, "처음 여는 주소임. 맞는 주소면 쓸 계정을 고름"), picks,
-    h("div", { className: "actions" }, button));
-}
-
-function showPick() {
-  show(titleBar("계정 연결"), h("p", { className: "form address" }, site.host), accounts.map((account) => h("button", { className: "row", type: "button", onclick: async () => {
-    if (account.hosts.length) return showOtherSite(account);
-    await link(account);
-    showList();
-  } }, h("div", {}, h("b", {}, account.issuer), h("small", {}, account.hosts.length ? `${account.name} - ${account.hosts.join(", ")}에 연결됨` : account.name)))));
-}
-
-function showOtherSite(account) {
-  show(titleBar("계정 연결", showPick), h("div", { className: "form" },
-    h("p", {}, h("b", {}, account.issuer), ` 계정은 ${account.hosts.join(", ")}에 연결되어 있음. 지금 주소가 진짜인지 확인함.`),
-    h("p", { className: "address" }, site.host),
-    h("button", { className: "main danger", type: "button", onclick: async () => { await link(account); showList(); } }, "이 주소에도 연결")));
-}
-
 function accountRow(account) {
   const code = h("div", { className: "code", hidden: true });
   const mark = icon("copy");
@@ -160,14 +77,8 @@ function accountRow(account) {
 }
 
 function showList(note = "") {
-  const linked = site.host ? accounts.filter((account) => account.hosts.includes(site.host)) : [];
-  const similar = site.host && !linked.length ? accounts.filter((account) => !account.hosts.length && nameMatches(account)) : [];
-  const others = accounts.filter((account) => !linked.includes(account));
-  const rows = others.map((account) => [account, accountRow(account)]);
+  const rows = accounts.map((account) => [account, accountRow(account)]);
   const search = h("input", { type: "search", placeholder: "검색", ariaLabel: "검색", autofocus: true });
-  const cards = linked.length ? linked.map((account, index) => siteCard(account, index === 0))
-    : similar.length ? [linkCard(similar)]
-      : site.host && accounts.length ? [h("div", { className: "unlinked" }, h("span", {}, site.host), h("button", { className: "plain", type: "button", onclick: showPick }, "계정 연결"))] : [];
   const none = h("p", { className: "empty", hidden: true }, "찾는 계정이 없음");
   search.addEventListener("input", () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -177,20 +88,18 @@ function showList(note = "") {
       row.hidden = !words.every((word) => text.includes(word));
       shown += row.hidden ? 0 : 1;
     }
-    for (const card of cards) card.hidden = words.length > 0 && linked.length === 0;
     none.hidden = shown > 0 || !words.length;
   });
   search.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    const target = search.value.trim() ? rows.find(([, row]) => !row.hidden)?.[1] : document.getElementById("enter");
-    target?.click();
+    if (event.key !== "Enter" || event.isComposing || !search.value.trim()) return;
+    rows.find(([, row]) => !row.hidden)?.[1].click();
   });
   show(
     h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search), accounts.length > 0 && clock(),
       iconButton("add", "계정 추가", showAdd), iconButton("settings", "설정", showSettings)),
-    ...(store.needsReload ? [h("div", { className: "unlinked" }, h("span", {}, "새로고침하면 프로필끼리 계정을 함께 씀"), h("button", { className: "plain", type: "button", onclick: () => chrome.runtime.reload() }, "새로고침"))] : []),
-    ...(note ? [h("p", { className: "unlinked", role: "status" }, note)] : []),
-    ...cards, ...rows.map(([, row]) => row), none,
+    ...(store.needsReload ? [h("div", { className: "notice" }, h("span", {}, "새로고침하면 프로필끼리 계정을 함께 씀"), h("button", { className: "plain", type: "button", onclick: () => chrome.runtime.reload() }, "새로고침"))] : []),
+    ...(note ? [h("p", { className: "notice", role: "status" }, note)] : []),
+    ...rows.map(([, row]) => row), none,
     ...(accounts.length ? [] : [h("p", { className: "empty" }, "저장한 계정이 없음"), h("div", { className: "menu" }, addRows())]),
   );
 }
@@ -227,11 +136,8 @@ async function readPage() {
     const skipped = found.flatMap((one) => one.skipped);
     if (skipped.length) throw new QrError(`지원하지 않는 방식의 계정: ${skipped.join(", ")}`);
     const read = found.flatMap((one) => one.accounts);
-    if (read.length !== 1) return showFound(read);
-    const [account] = read;
-    const known = accounts.find((one) => store.isSame(one, account));
-    if (known?.hosts.length && !known.hosts.includes(site.host)) return showOtherSite(known);
-    await addFound([site.host ? { ...account, hosts: [site.host] } : account]);
+    if (read.length > 1) return showFound(read);
+    await addFound(read);
   } catch (error) {
     show(titleBar("계정 추가"), h("p", { className: "form message bad", role: "alert" }, error instanceof QrError || error instanceof store.StoreError ? error.message : "이 페이지는 읽을 수 없음"), h("div", { className: "menu" }, addRows()));
   }
@@ -317,18 +223,14 @@ function manageRow(account) {
 }
 
 function showAccount(account) {
-  const save = async (change) => {
-    accounts = await store.updateOne(account.id, change);
-    const left = accounts.find((one) => one.id === account.id);
-    if (left) showAccount(left);
-    else showManage();
+  const remove = async () => {
+    accounts = await store.remove(account.id);
+    showManage();
   };
   const confirm = h("div", { className: "form", hidden: true },
     h("p", {}, "이 계정을 확장에서 삭제함. 되돌릴 수 없음."),
-    h("button", { className: "main danger", type: "button", onclick: () => save(() => []) }, "삭제"));
-  show(titleBar("계정 관리", showManage), h("div", { className: "row" }, label(account), iconButton("remove", "삭제", () => { confirm.hidden = false; })), confirm,
-    account.hosts.length ? account.hosts.map((host) => h("div", { className: "row" }, h("div", {}, host), h("button", { className: "plain", type: "button", onclick: () => save((one) => [{ ...one, hosts: one.hosts.filter((other) => other !== host) }]) }, "연결 해제")))
-      : h("p", { className: "empty" }, "연결한 사이트가 없음"));
+    h("button", { className: "main danger", type: "button", onclick: remove }, "삭제"));
+  show(titleBar("계정 관리", showManage), h("div", { className: "row" }, label(account), iconButton("remove", "삭제", () => { confirm.hidden = false; })), confirm);
 }
 
 function showPhone() {
@@ -360,9 +262,7 @@ addEventListener("unhandledrejection", ({ reason }) => {
 });
 
 try {
-  const [found, tab] = await Promise.all([store.read(), currentSite()]);
-  ({ accounts, place } = found);
-  site = tab;
+  ({ accounts, place } = await store.read());
   showList();
 } catch (error) {
   show(h("p", { className: "form message bad", role: "alert" }, error.message));

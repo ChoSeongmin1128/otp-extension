@@ -22,7 +22,7 @@ const CAMERA_PROBLEMS = {
 const report = (text, bad = false) => results.prepend(h("li", { className: bad ? "message bad" : "" }, text));
 
 async function save(accounts, skipped = [], broken = 0) {
-  const { count } = await store.add(accounts, false);
+  const { count } = await store.add(accounts);
   const same = accounts.length - count;
   report([count && `${count}개 추가됨`, same && `${same}개는 이미 있음`, skipped.length && `지원하지 않는 방식이라 뺀 계정: ${skipped.join(", ")}`, broken && `읽지 못한 줄 ${broken}개`].filter(Boolean).join(", ") || "가져올 계정이 없음", skipped.length + broken > 0);
 }

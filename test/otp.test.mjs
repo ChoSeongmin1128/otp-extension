@@ -22,7 +22,7 @@ test("base32는 되돌려도 같다", () => {
 
 test("사이트의 QR을 읽는다", () => {
   const { accounts: [one] } = readQr(setup("secret=jbsw y3dp-ehpk3pxp&issuer=Example&digits=8&period=60&algorithm=SHA256"));
-  assert.deepEqual({ ...one, id: 0 }, { id: 0, issuer: "Example", name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-256", digits: 8, period: 60, hosts: [] });
+  assert.deepEqual({ ...one, id: 0 }, { id: 0, issuer: "Example", name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-256", digits: 8, period: 60 });
   assert.equal(readQr(setup("secret=JBSWY3DPEHPK3PXP", "이름만")).accounts[0].issuer, "이름만");
 });
 
@@ -56,7 +56,7 @@ test("횟수로 바뀌는 코드는 건너뛰고 이름을 알린다", () => {
 });
 
 test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이 나온다", () => {
-  const make = (index, more = {}) => ({ id: "", issuer: `서비스 ${index}`, name: `tester+${index}@example.com`, secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
+  const make = (index, more = {}) => ({ id: "", issuer: `서비스 ${index}`, name: `tester+${index}@example.com`, secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, ...more });
   const accounts = [...Array.from({ length: 23 }, (_, index) => make(index)), make(30, { digits: 8, algorithm: "SHA-512" }), make(31, { period: 60 }), make(32, { digits: 7 })];
   const links = phoneLinks(accounts);
   assert.deepEqual(links.map((one) => one.accounts.length), [1, 1, 10, 10, 4]);

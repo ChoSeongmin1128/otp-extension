@@ -41,7 +41,7 @@ function account({ issuer, name, secret, algorithm = "SHA-1", digits = 6, period
   const bytes = fromBase32(secret);
   if (!bytes.length) throw new QrError("QR에 키가 없음");
   // 끝의 남는 비트는 코드에 쓰이지 않는다. 다르게 적은 같은 키가 두 계정이 되지 않게 맞춘다.
-  return { id: crypto.randomUUID(), issuer: issuer || name, name: issuer ? name : "", secret: toBase32(bytes), algorithm, digits, period, hosts: [] };
+  return { id: crypto.randomUUID(), issuer: issuer || name, name: issuer ? name : "", secret: toBase32(bytes), algorithm, digits, period };
 }
 
 // QR에는 이름 앞에 「발급자:」가 붙어 있거나, 이름 자리에 발급자가 적혀 있다.
@@ -54,10 +54,9 @@ function fromQr({ issuer, name, ...rest }) {
 
 // 파일에서 온 계정은 모양을 믿지 않고 다시 만든다. 틀린 것이 섞여 저장되면 첫 화면이 열리지 않는다.
 export function checkAccount(given) {
-  const { issuer, name, secret, algorithm, digits, period, hosts } = given ?? {};
-  const words = [issuer, name, secret].every((one) => typeof one === "string") && Array.isArray(hosts) && hosts.every((one) => typeof one === "string");
-  if (!words) throw new QrError("계정의 내용이 깨져 있음");
-  return { ...account({ issuer, name, secret, ...checkKind({ algorithm, digits, period }) }), hosts: [...hosts] };
+  const { issuer, name, secret, algorithm, digits, period } = given ?? {};
+  if (![issuer, name, secret].every((one) => typeof one === "string")) throw new QrError("계정의 내용이 깨져 있음");
+  return account({ issuer, name, secret, ...checkKind({ algorithm, digits, period }) });
 }
 
 function checkKind({ algorithm, digits, period }) {

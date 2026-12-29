@@ -3,9 +3,6 @@ const { local } = chrome.storage;
 // 크롬은 저장 프로그램의 답을 1MB까지만 받는다. 넘게 저장하면 다시 읽지 못한다. 따옴표가 두 배로 늘 수 있어 반만 쓴다.
 const LIMIT = 512 * 1024;
 
-// 페이지에 넣은 채우기 코드가 저장한 키를 읽지 못하게 한다.
-local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
-
 export class StoreError extends Error {}
 
 // 프로필끼리 함께 쓰는 저장 프로그램이 있는 운영체제와, 그 프로그램이 저장하는 곳.
@@ -82,34 +79,28 @@ export const read = () => inTurn(async () => {
 
 export const update = (change) => inTurn(async () => parse(await (await open()).save(change)));
 
-// 다른 화면이나 프로필에서 지운 계정이면 아무것도 바꾸지 않은 채 됐다고 하지 않는다.
-export const updateOne = (id, change) => update((all) => {
+// 다른 화면이나 프로필에서 이미 지운 계정이면 됐다고 하지 않는다.
+export const remove = (id) => update((all) => {
   if (!all.some((one) => one.id === id)) throw new StoreError("그사이 바뀐 계정임. 확장을 다시 열어 확인함");
-  return all.flatMap((one) => (one.id === id ? change(one) : [one]));
+  return all.filter((one) => one.id !== id);
 });
 
 // 앱마다 이름을 다르게 적으므로, 같은 코드가 나오면 같은 계정으로 본다.
-export const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);
+const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);
 
-// 주소까지 합치는 것은 이 컴퓨터의 저장소끼리 옮길 때와 그 사이트에서 읽은 QR뿐이다. 예전 파일로 합치면 끊은 연결이 되살아난다.
-function join(all, added, withHosts = true) {
-  const accounts = all.map((one) => ({ ...one }));
-  let count = 0;
+function join(all, added) {
+  const accounts = [...all];
   for (const one of added) {
-    const same = accounts.find((other) => isSame(one, other));
-    if (same && withHosts) same.hosts = [...new Set([...same.hosts, ...one.hosts])];
-    if (!same) {
-      accounts.push(accounts.some((other) => other.id === one.id) ? { ...one, id: crypto.randomUUID() } : { ...one });
-      count += 1;
-    }
+    if (accounts.some((other) => isSame(one, other))) continue;
+    accounts.push(accounts.some((other) => other.id === one.id) ? { ...one, id: crypto.randomUUID() } : one);
   }
-  return { accounts, count };
+  return { accounts, count: accounts.length - all.length };
 }
 
-export async function add(added, withHosts) {
+export async function add(added) {
   let result;
   await update((all) => {
-    result = join(all, added, withHosts);
+    result = join(all, added);
     return result.accounts;
   });
   return result;

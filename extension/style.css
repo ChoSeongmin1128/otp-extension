@@ -23,7 +23,6 @@ small { color: var(--soft); font-size: 12px; }
 .main, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 14px; border-radius: 7px; font-weight: 600; }
 .main { background: var(--accent); color: #fff; }
 .main:disabled { opacity: .55; cursor: default; }
-.main kbd { font: 500 11px -apple-system, sans-serif; border: 1px solid #fff8; border-radius: 4px; padding: 1px 5px; }
 .plain { background: var(--back); border: 1px solid var(--line); }
 .plain svg { width: 16px; height: 16px; }
 .danger { background: var(--danger); color: var(--back); }
@@ -49,20 +48,10 @@ html:has(> .popup) { overflow: hidden; }
 .clock.hurry { background: conic-gradient(var(--danger) var(--left), var(--line) 0); }
 .clock.hurry span { color: var(--danger); }
 
-.site { padding: 12px 14px 14px; background: var(--tint); border-block: 1px solid var(--line); }
-.site + .site { border-top: 0; }
-.site > div:not([class]) > small { margin-left: 6px; font-size: 14px; }
-.site .host { font-size: 12px; font-weight: 600; color: var(--accent-text); overflow-wrap: anywhere; }
-.address { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
-.site .code { display: flex; align-items: baseline; justify-content: space-between; font-size: 40px; font-weight: 600; line-height: 1.2; }
 .code { font-variant-numeric: tabular-nums; }
 .code small { font-size: 13px; font-weight: 500; }
-.time { height: 3px; margin: 4px 0 12px; border-radius: 9px; background: var(--line); overflow: hidden; }
-.time i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
-.actions { display: flex; gap: 8px; }
-.actions .main { flex: 1; }
-.unlinked { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; background: var(--tint); border-block: 1px solid var(--line); font-size: 13px; }
-.unlinked span { overflow-wrap: anywhere; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; background: var(--tint); border-block: 1px solid var(--line); font-size: 13px; }
+.notice span { overflow-wrap: anywhere; }
 
 .row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 14px; border-bottom: 1px solid var(--line); text-align: left; }
 button.row:hover, label.row:hover { background: var(--fill); }

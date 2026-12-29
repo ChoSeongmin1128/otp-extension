@@ -13,22 +13,11 @@ import { launch, pause, testExtension } from "./browser.mjs";
 // 크롬의 QR 읽기는 맥에만 있다. 윈도우에서는 계정을 바로 넣고 나머지를 시험한다.
 const qr = { skip: process.platform !== "darwin" };
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-test-"));
-const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester@example.com", secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
+const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester@example.com", secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, ...more });
 const fromPhone = [make("GitHub"), make("Example", { name: "한글 이름", digits: 8 }), make("Other", { algorithm: "SHA-256" })];
 const onPage = make("Shop");
 const many = [make("하나"), make("둘")];
 
-const pages = {
-  "/one": `<input name=q><input id=code autocomplete=one-time-code>`,
-  "/named": `<input type=email value=a><label>인증번호 <input id=code></label>`,
-  "/split": Array.from({ length: 6 }, () => `<input class=box maxlength=1>`).join(""),
-  "/none": `<p>칸 없음</p>`,
-  "/grid": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input id=code autocomplete=one-time-code>`,
-  "/letters": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input name=q>`,
-  "/sandbox": `<input id=code autocomplete=one-time-code>`,
-  "/inner": `<input id=code autocomplete=one-time-code>`,
-  "/shadow": `<div id=host></div><script>host.attachShadow({mode:"open"}).innerHTML='<input id=code autocomplete=one-time-code>'</script>`,
-};
 let server, browser, id, port;
 
 function qrImage(text, scale = 4) {
@@ -55,8 +44,7 @@ before(async () => {
   execFileSync(process.env.OPENSSL || "openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", join(folder, "key.pem"), "-out", join(folder, "cert.pem")], { stdio: "ignore" });
   server = createServer({ key: readFileSync(join(folder, "key.pem")), cert: readFileSync(join(folder, "cert.pem")) }, (request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
-    if (request.url === "/sandbox") response.setHeader("content-security-policy", "sandbox allow-scripts");
-    response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/many" ? qrImage(phoneLinks(many)[0].link) : request.url === "/frame" ? `<iframe src="https://inner.test:${port}/inner"></iframe>` : pages[request.url] ?? "");
+    response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/many" ? qrImage(phoneLinks(many)[0].link) : "<p>빈 페이지</p>");
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   port = server.address().port;
@@ -73,8 +61,8 @@ after(async () => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-async function visit(path, host = "github.test") {
-  const url = `https://${host}:${port}${path}`;
+async function visit(path) {
+  const url = `https://site.test:${port}${path}`;
   const page = await browser.open(url);
   await page.until(() => document.readyState === "complete" && location.protocol === "https:");
   const tab = (await browser.targets("tab")).find((one) => one.url === url);
@@ -198,21 +186,19 @@ test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", q
   assert.equal((await stored()).length, 3);
 });
 
-test("페이지의 QR을 읽어 그 사이트에 연결한다", qr, async () => {
-  const page = await visit("/qr", "shop.test");
+test("페이지의 QR을 읽어 더한다", qr, async () => {
+  const page = await visit("/qr");
   const popup = await page.popup();
   await click(popup, "계정 추가");
   await click(popup, "이 페이지의 QR 읽기");
   await popup.until(() => document.body.innerText.includes("Shop 추가됨"));
-  const saved = (await stored()).find((one) => one.issuer === "Shop");
-  assert.equal(saved.secret, onPage.secret);
-  assert.deepEqual(saved.hosts, [`shop.test:${port}`]);
+  assert.deepEqual(plain(await stored()).at(-1), plain([onPage])[0]);
   await page.close();
 });
 
 test("페이지의 QR에 계정이 여러 개면 보여 주고 누른 뒤에 더한다", qr, async () => {
   const before = await stored();
-  const page = await visit("/many", "shop.test");
+  const page = await visit("/many");
   const popup = await page.popup();
   await click(popup, "계정 추가");
   await click(popup, "이 페이지의 QR 읽기");
@@ -221,158 +207,24 @@ test("페이지의 QR에 계정이 여러 개면 보여 주고 누른 뒤에 더
   assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts, before);
   await click(popup, "2개 추가");
   await popup.until(() => document.body.innerText.includes("2개 추가됨"));
-  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts.slice(before.length).map(({ issuer, hosts }) => [issuer, hosts]), [["하나", []], ["둘", []]]);
+  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts.slice(before.length).map(({ issuer }) => issuer), ["하나", "둘"]);
   await popup.run((accounts) => chrome.storage.local.set({ accounts }), before);
   await page.close();
 });
 
-test("이미 다른 곳에 연결된 계정의 QR은 확인 없이 연결하지 않는다", qr, async () => {
-  const page = await visit("/qr", "other.test");
-  const popup = await page.popup();
-  await click(popup, "계정 추가");
-  await click(popup, "이 페이지의 QR 읽기");
-  await popup.until(() => document.body.innerText.includes("에 연결되어 있음"));
-  assert.deepEqual((await stored()).find((one) => one.issuer === "Shop").hosts, [`shop.test:${port}`]);
-  await page.close();
-});
-
-test("이름만 비슷하거나 이용자에게 나눠 주는 주소에서는 계정을 권하지 않는다", async () => {
-  for (const [host, count] of [["github.test", 1], ["www.github.test", 1], ["someone.github.test", 0], ["git-hub.test", 0], ["github.evil.test", 0]]) {
-    const page = await visit("/one", host);
-    assert.equal(await (await page.popup()).run(() => document.querySelectorAll(".site").length), count, host);
-    await page.close();
-  }
-});
-
-test("처음에는 계정을 연결하고, 그 뒤로는 Enter로 채운다", async () => {
-  let page = await visit("/one");
-  let popup = await page.popup();
-  assert.equal(await popup.run(() => document.querySelector(".site .main").disabled && !document.getElementById("enter")), true);
-  await popup.run(() => document.querySelector(".site input[type=radio]").click());
-  await click(popup, "연결하고 채우기");
-  await assertCode(await page.until(() => document.querySelector("#code").value), fromPhone[0]);
-  assert.equal(await page.run(() => document.querySelector("[name=q]").value), "");
-  await page.close();
-
-  page = await visit("/one");
-  popup = await page.popup();
-  await assertCode(await text(popup), fromPhone[0]);
-  await popup.run(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  await assertCode(await page.until(() => document.querySelector("#code").value), fromPhone[0]);
-  await page.close();
-});
-
-test("나머지 계정은 이름만 보이고, 누르면 코드가 보인다", async () => {
+test("이름만 보이고, 누르거나 검색해 Enter를 누르면 코드를 보이고 복사한다", async () => {
   const page = await visit("/none");
   const popup = await page.popup();
   assert.doesNotMatch((await text(popup)).replaceAll(" ", ""), new RegExp(await codeFor(fromPhone[2])));
   assert.equal(Math.abs(Number(await popup.run(() => document.querySelector(".clock").innerText)) - secondsLeft({ period: 30 })) % 29 <= 1, true);
+  await popup.run(() => { window.copied = []; navigator.clipboard.writeText = async (code) => { window.copied.push(code); }; });
   await click(popup, "Other");
   const shown = await popup.until(() => [...document.querySelectorAll(".row .code:not([hidden])")].map((one) => one.innerText).join(""));
   await assertCode(shown, fromPhone[2]);
-  await page.close();
-});
-
-for (const [path, read] of [
-  ["/named", () => document.querySelector("#code").value],
-  ["/split", () => [...document.querySelectorAll(".box")].map((one) => one.value).join("")],
-  ["/shadow", () => document.querySelector("#host").shadowRoot.querySelector("#code").value],
-]) test(`${path} 모양의 칸을 채운다`, async () => {
-  const page = await visit(path);
-  await click(await page.popup(), "채우기");
-  await assertCode(await page.until(read), fromPhone[0]);
-  await page.close();
-});
-
-test("인증 코드 칸이 따로 있으면 한 글자 칸은 건드리지 않는다", async () => {
-  const boxes = () => [...document.querySelectorAll(".box")].map((one) => one.value).join("");
-  let page = await visit("/grid");
-  await click(await page.popup(), "채우기");
-  await assertCode(await page.until(() => document.querySelector("#code").value), fromPhone[0]);
-  assert.equal(await page.run(boxes), "xxxxxx");
-  await page.close();
-  page = await visit("/letters");
-  const popup = await page.popup();
-  await click(popup, "채우기");
-  await popup.until(() => document.body.innerText.includes("입력 칸을 찾지 못해 복사함"));
-  assert.equal(await page.run(boxes), "xxxxxx");
-  await page.close();
-});
-
-test("창을 연 뒤 다른 화면에서 연결을 끊으면 채우지 않는다", async () => {
-  const before = await stored();
-  const page = await visit("/one");
-  const popup = await page.popup();
-  await popup.run(async () => { const { accounts } = await chrome.storage.local.get(); await chrome.storage.local.set({ accounts: accounts.map((one) => ({ ...one, hosts: [] })) }); });
-  await click(popup, "채우기");
-  await popup.until(() => document.body.innerText.includes("그사이 연결이 바뀌어"));
-  assert.equal(await page.run(() => document.querySelector("#code").value), "");
-  await popup.run((accounts) => chrome.storage.local.set({ accounts }), before);
-  await page.close();
-});
-
-test("다른 사이트의 틀에 든 칸은 채우지 않고 복사한다", async () => {
-  const page = await visit("/frame");
-  const popup = await page.popup();
-  await click(popup, "채우기");
-  await popup.until(() => document.body.innerText.includes("입력 칸을 찾지 못해 복사함"));
-  const inner = (await browser.targets("iframe")).find((one) => one.url.endsWith("/inner"));
-  assert.equal(await (await browser.attach(inner.targetId)).run(() => document.querySelector("#code").value), "");
-  await page.close();
-});
-
-test("비슷한 주소에서는 연결된 계정으로 보지 않는다", async () => {
-  for (const host of ["github.test.evil.test", "github.evil.test", "other.evil.test", "www.github.test", "githud.test"]) {
-    const page = await visit("/one", host);
-    const popup = await page.popup();
-    assert.equal(await popup.run(() => document.querySelectorAll(".site").length), 0, host);
-    await page.close();
-  }
-});
-
-test("다른 곳에 연결한 계정은 한 번 더 확인하고 연결한다", async () => {
-  const page = await visit("/one", "github.evil.test");
-  const popup = await page.popup();
-  await click(popup, "계정 연결");
-  await click(popup, "GitHub");
-  assert.match(await text(popup), /github\.test.*에 연결되어 있음/);
-  assert.equal((await stored()).find((one) => one.issuer === "GitHub").hosts.length, 1);
-  await page.close();
-});
-
-test("사이트가 격리한 문서에는 채우지도 복사하지도 않는다", async () => {
-  const page = await visit("/sandbox");
-  const popup = await page.popup();
-  await popup.run(() => { window.copied = 0; navigator.clipboard.writeText = async () => { window.copied += 1; }; });
-  await click(popup, "채우기");
-  await popup.until(() => document.body.innerText.includes("채울 수 없는 페이지"));
-  assert.equal(await popup.run(() => window.copied), 0);
-  assert.equal(await page.run(() => document.querySelector("#code").value), "");
-  await page.close();
-});
-
-test("고르는 사이 다른 사이트로 바뀌면 채우지도 복사하지도 않는다", async () => {
-  const page = await visit("/one");
-  const popup = await page.popup();
-  await page.send("Page.navigate", { url: `https://evil.test:${port}/one` });
-  await page.until(() => location.host.startsWith("evil") && document.readyState === "complete");
-  await popup.run(() => { window.copied = 0; navigator.clipboard.writeText = async () => { window.copied += 1; }; });
-  await click(popup, "채우기");
-  await popup.until(() => document.body.innerText.includes("채울 수 없는 페이지"));
-  assert.equal(await popup.run(() => window.copied), 0);
-  assert.equal(await page.run(() => document.querySelector("#code").value), "");
-  await page.close();
-});
-
-test("웹페이지에 넣은 코드는 저장한 키를 읽지 못한다", async () => {
-  const page = await visit("/one");
-  const popup = await page.popup();
-  const answer = await popup.run(async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => chrome.storage.local.get().then((all) => JSON.stringify(all), (error) => `막힘: ${error.message}`) });
-    return result;
-  });
-  assert.match(answer, /^막힘/);
+  await assertCode(await popup.until(() => window.copied[0]), fromPhone[2]);
+  await popup.run(() => { const search = document.querySelector("input[type=search]"); const enter = () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); enter(); search.value = "git"; search.dispatchEvent(new Event("input")); enter(); });
+  await assertCode(await popup.until(() => window.copied[1]), fromPhone[0]);
+  assert.equal(await popup.run(() => window.copied.length), 2);
   await page.close();
 });
 
@@ -386,10 +238,12 @@ test("내보낸 파일은 비밀번호로만 열린다", async () => {
     const file = await writeBackup(accounts, "made up test phrase");
     const error = (work) => work.then(() => "열림", ({ message }) => message);
     const odd = await writeBackup([{ secret: "X" }], "made up test phrase");
-    return { odd: await error(readBackup(odd, "made up test phrase")), file, accounts, opened: await readBackup(file, "made up test phrase"), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), heavier: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 4_000_000_000 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
+    // 사이트 연결이 있던 0.1.15까지는 계정마다 주소가 함께 적혀 있다.
+    const older = await readBackup(await writeBackup([{ ...accounts[0], hosts: ["site.test"] }], "made up test phrase"), "made up test phrase");
+    return { older, odd: await error(readBackup(odd, "made up test phrase")), file, accounts, opened: await readBackup(file, "made up test phrase"), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), heavier: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 4_000_000_000 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
   });
   assert.deepEqual(plain(result.opened), plain(result.accounts));
-  assert.deepEqual(result.opened.map((one) => one.hosts), result.accounts.map((one) => one.hosts));
+  assert.deepEqual(plain(result.older), plain(result.accounts.slice(0, 1)));
   assert.match(result.odd, /깨져/);
   assert.equal(result.file.includes(secret), false);
   assert.match(result.wrong, /맞지 않거나/);
@@ -461,18 +315,6 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
   await importer.until(() => document.querySelector(".results").innerText.includes("추가됨"));
   const withoutId = (list) => list.map((account) => ({ ...account, id: "" }));
   assert.deepEqual(withoutId(await stored()), withoutId(before));
-
-  // 연결을 끊은 뒤 예전 파일을 다시 넣어도 끊은 채로 있다.
-  await importer.run(async (content) => {
-    const { accounts } = await chrome.storage.local.get();
-    await chrome.storage.local.set({ accounts: accounts.map((one) => ({ ...one, hosts: [] })) });
-    const files = new DataTransfer();
-    files.items.add(new File([content], "backup.json", { type: "application/json" }));
-    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
-  }, readFileSync(join(folder, saved()), "utf8"));
-  await enter("made up test phrase");
-  await importer.until(() => document.querySelector(".results").innerText.includes("이미 있음"));
-  assert.deepEqual((await stored()).flatMap((account) => account.hosts), []);
 });
 
 test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", qr, async () => {
@@ -497,13 +339,14 @@ test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", qr, async
 
 test("바깥으로 요청을 보내지 못한다", async () => {
   const page = await extensionPage("import.html");
-  assert.equal(await page.run((at) => fetch(`https://github.test:${at}/one`, { mode: "no-cors" }).then(() => "됨", () => "막힘"), port), "막힘");
+  assert.equal(await page.run((at) => fetch(`https://site.test:${at}/`, { mode: "no-cors" }).then(() => "됨", () => "막힘"), port), "막힘");
 });
 
-test("바깥 주소나 연결하는 코드가 없다", () => {
+test("바깥 주소나 연결하는 코드가 없고, 권한이 늘지 않았다", () => {
   const root = fileURLToPath(new URL("../extension/", import.meta.url));
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")).permissions, ["activeTab", "storage", "nativeMessaging"]);
   for (const name of readdirSync(root).filter((one) => /\.(js|html|css)$/.test(one))) {
-    const source = readFileSync(join(root, name), "utf8").replaceAll("http://www.w3.org/2000/svg", "").replaceAll("https://${host}", "");
+    const source = readFileSync(join(root, name), "utf8").replaceAll("http://www.w3.org/2000/svg", "");
     assert.doesNotMatch(source, /(https?|wss?):\/\/|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|RTCPeerConnection|window\.open|location\.(href|assign|replace)|innerHTML/, name);
   }
 });

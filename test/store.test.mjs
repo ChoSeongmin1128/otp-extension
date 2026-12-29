@@ -49,7 +49,7 @@ const onWindows = process.platform === "win32";
 const computer = onWindows ? windows : mac;
 const { program } = computer;
 const clear = () => computer.clear();
-const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: toBase32(new TextEncoder().encode(`made up ${issuer}`)), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
+const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: toBase32(new TextEncoder().encode(`made up ${issuer}`)), algorithm: "SHA-1", digits: 6, period: 30, ...more });
 const open = [];
 
 const source = testExtension(folder);
@@ -96,15 +96,14 @@ test("두 프로필이 같은 계정을 보고, 함께 저장해도 빠지지 �
 test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다", async () => {
   clear();
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
-  await one.add([make("개인"), make("둘 다", { hosts: ["a.test"] })]);
-  await two.add([make("둘 다", { hosts: ["b.test"] }), make("회사")]);
+  await one.add([make("개인"), make("둘 다")]);
+  await two.add([make("둘 다"), make("회사")]);
   assert.match((await one.read()).place, /이 프로필에만/);
   one.install();
   two.install();
   assert.deepEqual(names(await one.read()), ["개인", "둘 다"]);
   assert.deepEqual(names(await two.read()), ["개인", "둘 다", "회사"]);
   const { accounts } = await one.read();
-  assert.deepEqual(accounts.find((account) => account.issuer === "둘 다").hosts, ["a.test", "b.test"]);
   assert.deepEqual(await one.raw(), { shared: true });
 });
 
@@ -126,14 +125,14 @@ test("옮긴 뒤 브라우저의 자료 파일에 키가 남지 않는다", asyn
 test("키가 같아도 코드가 다르게 나오는 계정은 합치지 않는다", async () => {
   clear();
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
-  const plain = make("같은 키", { hosts: ["a.test"] });
+  const plain = make("같은 키");
   await one.add([plain]);
-  await two.add([{ ...plain, algorithm: "SHA-256", digits: 8, period: 60, hosts: ["b.test"] }]);
+  await two.add([{ ...plain, algorithm: "SHA-256", digits: 8, period: 60 }]);
   one.install();
   two.install();
   await one.read();
   const { accounts } = await two.read();
-  assert.deepEqual(accounts.map(({ digits, period, hosts }) => [digits, period, hosts]), [[6, 30, ["a.test"]], [8, 60, ["b.test"]]]);
+  assert.deepEqual(accounts.map(({ digits, period }) => [digits, period]), [[6, 30], [8, 60]]);
 });
 
 test("옮겨도 계정의 ID가 그대로라, 열려 있던 화면에서 지울 수 있다", async () => {
@@ -143,7 +142,7 @@ test("옮겨도 계정의 ID가 그대로라, 열려 있던 화면에서 지울 
   await one.add([account]);
   one.install();
   assert.equal((await one.read()).accounts[0].id, account.id);
-  const change = (id) => one.page.run(async (target) => (await import("./store.js")).updateOne(target, () => []).then((left) => left.length, (error) => error.message), id);
+  const change = (id) => one.page.run(async (target) => (await import("./store.js")).remove(target).then((left) => left.length, (error) => error.message), id);
   assert.equal(await change(account.id), 0);
   assert.match(await change(account.id), /그사이 바뀐/);
 });
