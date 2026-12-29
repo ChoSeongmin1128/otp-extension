@@ -16,6 +16,7 @@ const folder = mkdtempSync(join(tmpdir(), "otp-extension-test-"));
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester@example.com", secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const fromPhone = [make("GitHub"), make("Example", { name: "한글 이름", digits: 8 }), make("Other", { algorithm: "SHA-256" })];
 const onPage = make("Shop");
+const many = [make("하나"), make("둘")];
 
 const pages = {
   "/one": `<input name=q><input id=code autocomplete=one-time-code>`,
@@ -55,7 +56,7 @@ before(async () => {
   server = createServer({ key: readFileSync(join(folder, "key.pem")), cert: readFileSync(join(folder, "cert.pem")) }, (request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
     if (request.url === "/sandbox") response.setHeader("content-security-policy", "sandbox allow-scripts");
-    response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/frame" ? `<iframe src="https://inner.test:${port}/inner"></iframe>` : pages[request.url] ?? "");
+    response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/many" ? qrImage(phoneLinks(many)[0].link) : request.url === "/frame" ? `<iframe src="https://inner.test:${port}/inner"></iframe>` : pages[request.url] ?? "");
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   port = server.address().port;
@@ -202,10 +203,26 @@ test("페이지의 QR을 읽어 그 사이트에 연결한다", qr, async () => 
   const popup = await page.popup();
   await click(popup, "계정 추가");
   await click(popup, "이 페이지의 QR 읽기");
-  await popup.until(() => document.body.innerText.includes("1개 추가됨"));
+  await popup.until(() => document.body.innerText.includes("Shop 추가됨"));
   const saved = (await stored()).find((one) => one.issuer === "Shop");
   assert.equal(saved.secret, onPage.secret);
   assert.deepEqual(saved.hosts, [`shop.test:${port}`]);
+  await page.close();
+});
+
+test("페이지의 QR에 계정이 여러 개면 보여 주고 누른 뒤에 더한다", qr, async () => {
+  const before = await stored();
+  const page = await visit("/many", "shop.test");
+  const popup = await page.popup();
+  await click(popup, "계정 추가");
+  await click(popup, "이 페이지의 QR 읽기");
+  await popup.until(() => document.body.innerText.includes("계정 2개를 읽음"));
+  assert.match(await text(popup), /하나[^]*둘/);
+  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts, before);
+  await click(popup, "2개 추가");
+  await popup.until(() => document.body.innerText.includes("2개 추가됨"));
+  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts.slice(before.length).map(({ issuer, hosts }) => [issuer, hosts]), [["하나", []], ["둘", []]]);
+  await popup.run((accounts) => chrome.storage.local.set({ accounts }), before);
   await page.close();
 });
 

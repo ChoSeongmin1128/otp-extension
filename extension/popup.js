@@ -205,6 +205,20 @@ function showAdd() {
   show(titleBar("계정 추가"), h("div", { className: "menu" }, addRows()));
 }
 
+async function addFound(found) {
+  const { accounts: all, count } = await store.add(found);
+  accounts = all;
+  showList(count ? `${found.length === 1 ? found[0].issuer : `${count}개`} 추가됨` : "이미 있는 계정임");
+}
+
+// 웹페이지가 QR 하나에 계정을 수백 개까지 담을 수 있어, 여러 개면 보여 주고 더한다.
+function showFound(found) {
+  show(titleBar("계정 추가", showAdd), h("div", { className: "form" },
+    h("p", {}, `이 페이지에서 계정 ${found.length}개를 읽음. 모르는 계정이 있으면 추가하지 않음.`),
+    h("button", { className: "main", type: "button", onclick: () => addFound(found) }, `${found.length}개 추가`)),
+    found.map((account) => h("div", { className: "row" }, label(account))));
+}
+
 async function readPage() {
   try {
     const { readImage } = await import("./qr.js");
@@ -213,12 +227,11 @@ async function readPage() {
     const skipped = found.flatMap((one) => one.skipped);
     if (skipped.length) throw new QrError(`지원하지 않는 방식의 계정: ${skipped.join(", ")}`);
     const read = found.flatMap((one) => one.accounts);
-    const added = read.length === 1 && site.host ? [{ ...read[0], hosts: [site.host] }] : read;
-    const known = added.length === 1 && accounts.find((one) => store.isSame(one, added[0]));
+    if (read.length !== 1) return showFound(read);
+    const [account] = read;
+    const known = accounts.find((one) => store.isSame(one, account));
     if (known?.hosts.length && !known.hosts.includes(site.host)) return showOtherSite(known);
-    const result = await store.add(added);
-    accounts = result.accounts;
-    showList(result.count ? `${result.count}개 추가됨` : "이미 있는 계정임");
+    await addFound([site.host ? { ...account, hosts: [site.host] } : account]);
   } catch (error) {
     show(titleBar("계정 추가"), h("p", { className: "form message bad", role: "alert" }, error instanceof QrError || error instanceof store.StoreError ? error.message : "이 페이지는 읽을 수 없음"), h("div", { className: "menu" }, addRows()));
   }
