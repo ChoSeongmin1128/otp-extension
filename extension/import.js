@@ -9,8 +9,15 @@ const results = at(".results");
 const camera = at("#camera");
 const video = at("video");
 const status = at("#camera .message");
+const problem = at("#problem");
 const seen = new Set();
 const batches = new Map();
+
+const CAMERA_PROBLEMS = {
+  NotFoundError: "쓸 수 있는 카메라가 없음. 맥북 덮개가 닫혀 있으면 연 뒤 다시 누름",
+  NotAllowedError: "카메라 권한이 꺼져 있음. 주소창의 카메라 아이콘이나 맥의 시스템 설정에서 허용한 뒤 다시 누름",
+  NotReadableError: "카메라를 읽을 수 없음. 맥북 덮개를 열거나, 카메라를 쓰는 다른 앱을 닫은 뒤 다시 누름",
+};
 
 const report = (text, bad = false) => results.prepend(h("li", { className: bad ? "message bad" : "" }, text));
 
@@ -53,15 +60,17 @@ async function scan() {
 
 async function startCamera() {
   at("#start").hidden = true;
+  problem.hidden = true;
   camera.hidden = false;
   status.textContent = "폰 화면의 QR을 카메라에 비춤. 잘 읽히지 않으면 계정을 서너 개씩 나눠 내보냄";
   try {
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } } });
     await video.play();
     video.requestVideoFrameCallback(scan);
-  } catch {
+  } catch (error) {
     stopCamera();
-    report("카메라를 켤 수 없음. 브라우저의 카메라 권한을 확인하거나 이미지로 가져옴", true);
+    problem.textContent = CAMERA_PROBLEMS[error.name] ?? `카메라를 켤 수 없음(${error.name})`;
+    problem.hidden = false;
   }
 }
 

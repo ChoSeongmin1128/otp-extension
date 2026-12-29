@@ -128,6 +128,31 @@ test("카메라에 비춘 QR의 계정을 저장하고 카메라를 끈다", asy
   assert.deepEqual(plain(await stored()), plain(fromPhone));
 });
 
+test("카메라가 없으면 까닭을 한 번만 알리고 다시 누를 수 있다", async () => {
+  const page = await browser.open("about:blank");
+  await page.send("Page.enable");
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotFoundError'); }" });
+  await page.send("Page.navigate", { url: `chrome-extension://${id}/import.html#camera` });
+  const shown = () => page.until(() => !document.querySelector("#problem")?.hidden && !document.querySelector("#start").hidden && document.querySelector("main").innerText);
+  await shown();
+  await page.run(() => document.querySelector("#start").click());
+  assert.equal((await shown()).split("덮개").length, 2);
+});
+
+test("QR을 읽지 못하는 브라우저에서도 가져오기 화면이 열린다", async () => {
+  const page = await browser.open("about:blank");
+  await page.send("Page.enable");
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete globalThis.BarcodeDetector" });
+  await page.send("Page.navigate", { url: `chrome-extension://${id}/import.html#file` });
+  await page.until(() => !document.querySelector("#start").hidden);
+  await page.run(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(["{}"], "backup.json", { type: "application/json" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
+  });
+  await page.until(() => document.querySelector("#password input"));
+});
+
 test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", async () => {
   const page = await extensionPage("import.html");
   await page.run(async (svg) => {
