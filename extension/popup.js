@@ -89,10 +89,12 @@ async function fillOrCopy(account, say) {
   say("입력 칸을 찾지 못해 복사함");
 }
 
+// 도메인의 이름과 계정의 이름이 같은지 본다. github.evil.com의 github처럼 앞에 붙인 이름은 누구나 만들 수 있어 보지 않는다.
 function nameMatches(account) {
+  const labels = site.host.split(":")[0].split(".");
+  const twoPart = labels.length > 2 && labels.at(-1).length === 2 && /^(co|com|or|org|go|gov|ne|net|ac|edu|re|pe)$/.test(labels.at(-2));
   const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  const parts = site.host.split(":")[0].split(".").slice(0, -1).map(plain);
-  return parts.includes(plain(account.issuer));
+  return plain(account.issuer) === plain(labels.at(twoPart ? -3 : -2) ?? "");
 }
 
 async function link(account) {
@@ -100,22 +102,33 @@ async function link(account) {
   return accounts.find((one) => one.id === account.id);
 }
 
+// 가짜 사이트에서 무심코 연결하지 않게, 계정을 미리 골라 두지 않고 Enter로도 연결하지 않는다.
 function linkCard(candidates) {
-  let chosen = candidates[0];
-  const message = h("p", { className: "message", hidden: true, role: "status" });
-  const picks = candidates.map((account) => h("label", { className: "row" }, h("input", { type: "radio", name: "account", checked: account === chosen, onchange: () => { chosen = account; } }), label(account)));
+  let chosen = null;
+  const button = h("button", { className: "main", type: "button", disabled: true, onclick: async () => {
+    const account = await link(chosen);
+    await fillOrCopy(account, () => {});
+    showList("입력 칸을 찾지 못해 복사함");
+  } }, "연결하고 채우기");
+  const picks = candidates.map((account) => h("label", { className: "row" }, h("input", { type: "radio", name: "account", onchange: () => { chosen = account; button.disabled = false; } }), label(account)));
   return h("section", { className: "site" },
-    h("div", { className: "host" }, site.host), h("p", {}, "이 사이트에서 쓸 계정"), picks,
-    h("div", { className: "actions" }, h("button", { className: "main", type: "button", id: "enter", onclick: async () => {
-      const account = await link(chosen);
-      await fillOrCopy(account, () => {});
-      showList("입력 칸을 찾지 못해 복사함");
-    } }, "연결하고 채우기")),
-    message);
+    h("div", { className: "address" }, site.host), h("p", { className: "message" }, "처음 여는 주소임. 맞는 주소면 쓸 계정을 고름"), picks,
+    h("div", { className: "actions" }, button));
 }
 
 function showPick() {
-  show(titleBar(`${site.host}에서 쓸 계정`), accounts.map((account) => h("button", { className: "row", type: "button", onclick: async () => { await link(account); showList(); } }, label(account))));
+  show(titleBar("계정 연결"), h("p", { className: "form address" }, site.host), accounts.map((account) => h("button", { className: "row", type: "button", onclick: async () => {
+    if (account.hosts.length) return showOtherSite(account);
+    await link(account);
+    showList();
+  } }, h("div", {}, h("b", {}, account.issuer), h("small", {}, account.hosts.length ? `${account.name} - ${account.hosts.join(", ")}에 연결됨` : account.name)))));
+}
+
+function showOtherSite(account) {
+  show(titleBar("계정 연결", showPick), h("div", { className: "form" },
+    h("p", {}, h("b", {}, account.issuer), ` 계정은 ${account.hosts.join(", ")}에 연결되어 있음. 지금 주소가 진짜인지 확인함.`),
+    h("p", { className: "address" }, site.host),
+    h("button", { className: "main danger", type: "button", onclick: async () => { await link(account); showList(); } }, "이 주소에도 연결")));
 }
 
 function accountRow(account) {
@@ -136,7 +149,7 @@ function accountRow(account) {
 
 function showList(note = "") {
   const linked = site.host ? accounts.filter((account) => account.hosts.includes(site.host)) : [];
-  const similar = site.host && !linked.length ? accounts.filter(nameMatches) : [];
+  const similar = site.host && !linked.length ? accounts.filter((account) => !account.hosts.length && nameMatches(account)) : [];
   const others = accounts.filter((account) => !linked.includes(account));
   const rows = others.map((account) => [account, accountRow(account)]);
   const search = h("input", { type: "search", placeholder: "검색", ariaLabel: "검색", autofocus: true });

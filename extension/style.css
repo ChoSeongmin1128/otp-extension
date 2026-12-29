@@ -52,6 +52,7 @@ html:has(> .popup) { overflow: hidden; }
 .site + .site { border-top: 0; }
 .site > div:not([class]) > small { margin-left: 6px; font-size: 14px; }
 .site .host { font-size: 12px; font-weight: 600; color: var(--accent-text); overflow-wrap: anywhere; }
+.address { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .site .code { display: flex; align-items: baseline; justify-content: space-between; font-size: 40px; font-weight: 600; line-height: 1.2; }
 .code { font-variant-numeric: tabular-nums; }
 .code small { font-size: 13px; font-weight: 500; }

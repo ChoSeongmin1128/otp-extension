@@ -1,3 +1,5 @@
+import { checkAccount } from "./otp.js";
+
 // OWASP의 최소는 600,000번. 이 값은 M4 Pro에서 약 140ms로, 200ms 안에 반응하는 선에서 올린 것이다.
 const ITERATIONS = 2_000_000;
 // NIST SP 800-63B-4가 비밀번호 하나로만 지킬 때 정한 최소 길이.
@@ -33,9 +35,8 @@ export async function readBackup(text, password) {
   } catch {
     throw new BackupError("이 확장에서 내보낸 파일이 아님");
   }
-  const settings = await cipher(password, file);
   try {
-    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(...settings, sealed)));
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(...(await cipher(password, file)), sealed))).map(checkAccount);
   } catch {
     throw new BackupError("비밀번호가 맞지 않거나 파일이 깨져 있음");
   }

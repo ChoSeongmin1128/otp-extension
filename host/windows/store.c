@@ -108,7 +108,7 @@ static BOOL parse(const char *at, const char *end, Text *previous, Text *next, B
 }
 
 static int reply(const char *name, Text value) {
-  char *message = room(value.size * 6 + 32), *out = message + 4;
+  char *message = room((size_t)value.size * 6 + 32), *out = message + 4;
   out += wsprintfA(out, "{\"%s\":\"", name);
   for (DWORD i = 0; i < value.size; i++) {
     unsigned char letter = value.text[i];

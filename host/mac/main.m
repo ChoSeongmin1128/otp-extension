@@ -5,8 +5,9 @@
 #include <mach-o/dyld.h>
 #include <sys/file.h>
 
-// ego(Citro Labs)와 크롬(Google)의 서명. 다른 프로그램이 이 프로그램을 불러 키를 꺼내지 못하게 한다.
-static NSString *const kBrowsers = @"anchor apple generic and (certificate leaf[subject.OU] = \"JGQLC6YQYJ\" or certificate leaf[subject.OU] = \"EQHXZ8M8AV\")";
+// 다른 프로그램이 이 프로그램을 바로 불러 키를 꺼내지 못하게 한다.
+// 브라우저를 새로 띄워 같은 ID의 확장을 넣는 프로그램까지는 막지 못한다. 같은 사용자의 프로그램은 확장 파일도 고칠 수 있다.
+static NSString *const kBrowsers = @"anchor apple generic and ((identifier \"com.citrolabs.ego.lite\" and certificate leaf[subject.OU] = \"JGQLC6YQYJ\") or (identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\"))";
 
 static BOOL calledByBrowser(void) {
   SecCodeRef code = NULL;

@@ -1,5 +1,10 @@
 const HOST = "otp_extension";
 const { local } = chrome.storage;
+// 크롬은 저장 프로그램의 답을 1MB까지만 받는다. 넘게 저장하면 다시 읽지 못한다. 따옴표가 두 배로 늘 수 있어 반만 쓴다.
+const LIMIT = 512 * 1024;
+
+// 페이지에 넣은 채우기 코드가 저장한 키를 읽지 못하게 한다.
+local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
 export class StoreError extends Error {}
 
@@ -50,6 +55,7 @@ async function moveToShared(data, accounts) {
 async function changeShared(previous, change) {
   for (;;) {
     const next = JSON.stringify(change(parse(previous)));
+    if (new TextEncoder().encode(next).length > LIMIT) throw new StoreError("계정이 너무 많아 저장하지 않음");
     const { data, changed } = await ask({ previous, next });
     if (!changed) return data;
     ({ data: previous } = await ask({}));
@@ -57,8 +63,6 @@ async function changeShared(previous, change) {
 }
 
 async function saveInBrowser(change) {
-  // 페이지에 넣은 채우기 코드가 저장한 키를 읽지 못하게 한다.
-  await local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
   const accounts = change((await local.get({ accounts: [] })).accounts);
   await local.set({ accounts });
   return JSON.stringify(accounts);

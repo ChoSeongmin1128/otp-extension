@@ -44,6 +44,19 @@ function account({ issuer, name, secret, algorithm = "SHA-1", digits = 6, period
   return { id: crypto.randomUUID(), issuer: issuer || name, name: issuer ? name : "", secret, algorithm, digits, period, hosts: [] };
 }
 
+// 파일에서 온 계정은 모양을 믿지 않고 다시 만든다. 틀린 것이 섞여 저장되면 첫 화면이 열리지 않는다.
+export function checkAccount(given) {
+  const { issuer, name, secret, algorithm, digits, period, hosts } = given ?? {};
+  const words = [issuer, name, secret].every((one) => typeof one === "string") && Array.isArray(hosts) && hosts.every((one) => typeof one === "string");
+  if (!words || !fromBase32(secret).length) throw new QrError("계정의 내용이 깨져 있음");
+  return { ...account({ issuer, name, secret, ...checkKind({ algorithm, digits, period }) }), hosts: [...hosts] };
+}
+
+function checkKind({ algorithm, digits, period }) {
+  if (!Object.values(ALGORITHMS).includes(algorithm) || ![6, 7, 8].includes(digits) || !Number.isSafeInteger(period) || period < 1) throw new QrError("지원하지 않는 방식의 QR");
+  return { algorithm, digits, period };
+}
+
 export function readQr(text) {
   let url;
   try {
@@ -89,8 +102,7 @@ function readSetup(url) {
   const algorithm = ALGORITHMS[(url.searchParams.get("algorithm") || "SHA1").toUpperCase().replace("-", "")];
   const digits = Number(url.searchParams.get("digits") || 6);
   const period = Number(url.searchParams.get("period") || 30);
-  if (!algorithm || ![6, 7, 8].includes(digits) || !Number.isInteger(period) || period < 1) throw new QrError("지원하지 않는 방식의 QR");
-  return { accounts: [account({ issuer, name, secret, algorithm, digits, period })], skipped: [] };
+  return { accounts: [account({ issuer, name, secret, ...checkKind({ algorithm, digits, period }) })], skipped: [] };
 }
 
 function* fields(bytes) {

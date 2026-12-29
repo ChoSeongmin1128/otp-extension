@@ -193,7 +193,8 @@ test("페이지의 QR을 읽어 그 사이트에 연결한다", qr, async () => 
 test("처음에는 계정을 연결하고, 그 뒤로는 Enter로 채운다", async () => {
   let page = await visit("/one");
   let popup = await page.popup();
-  assert.match(await text(popup), /이 사이트에서 쓸 계정/);
+  assert.equal(await popup.run(() => document.querySelector(".site .main").disabled && !document.getElementById("enter")), true);
+  await popup.run(() => document.querySelector(".site input[type=radio]").click());
   await click(popup, "연결하고 채우기");
   await assertCode(await page.until(() => document.querySelector("#code").value), fromPhone[0]);
   assert.equal(await page.run(() => document.querySelector("[name=q]").value), "");
@@ -240,12 +241,22 @@ test("다른 사이트의 틀에 든 칸은 채우지 않고 복사한다", asyn
 });
 
 test("비슷한 주소에서는 연결된 계정으로 보지 않는다", async () => {
-  for (const host of ["github.test.evil.test", "www.github.test", "githud.test"]) {
+  for (const host of ["github.test.evil.test", "github.evil.test", "other.evil.test", "www.github.test", "githud.test"]) {
     const page = await visit("/one", host);
     const popup = await page.popup();
-    assert.equal(await popup.run(() => document.querySelectorAll(".site .code").length), 0, host);
+    assert.equal(await popup.run(() => document.querySelectorAll(".site").length), 0, host);
     await page.close();
   }
+});
+
+test("다른 곳에 연결한 계정은 한 번 더 확인하고 연결한다", async () => {
+  const page = await visit("/one", "github.evil.test");
+  const popup = await page.popup();
+  await click(popup, "계정 연결");
+  await click(popup, "GitHub");
+  assert.match(await text(popup), /github\.test.*에 연결되어 있음/);
+  assert.equal((await stored()).find((one) => one.issuer === "GitHub").hosts.length, 1);
+  await page.close();
 });
 
 test("고르는 사이 다른 사이트로 바뀌면 채우지 않는다", async () => {
@@ -277,12 +288,15 @@ test("내보낸 파일은 비밀번호로만 열린다", async () => {
   const result = await page.run(async () => {
     const { readBackup, writeBackup } = await import("./backup.js");
     const { read } = await import("./store.js");
-    const accounts = await read();
+    const { accounts } = await read();
     const file = await writeBackup(accounts, "made up test phrase");
     const error = (work) => work.then(() => "열림", ({ message }) => message);
-    return { file, same: JSON.stringify(await readBackup(file, "made up test phrase")) === JSON.stringify(accounts), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
+    const odd = await writeBackup([{ secret: "X" }], "made up test phrase");
+    return { odd: await error(readBackup(odd, "made up test phrase")), file, accounts, opened: await readBackup(file, "made up test phrase"), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
   });
-  assert.equal(result.same, true);
+  assert.deepEqual(plain(result.opened), plain(result.accounts));
+  assert.deepEqual(result.opened.map((one) => one.hosts), result.accounts.map((one) => one.hosts));
+  assert.match(result.odd, /깨져/);
   assert.equal(result.file.includes(secret), false);
   assert.match(result.wrong, /맞지 않거나/);
   assert.match(result.weaker, /맞지 않거나/);
