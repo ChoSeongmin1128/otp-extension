@@ -3,9 +3,14 @@ const { local } = chrome.storage;
 
 export class StoreError extends Error {}
 
+const onMac = navigator.platform.startsWith("Mac");
+// 확장 폴더가 바뀌어도 권한은 확장을 새로고침해야 늘어난다.
+export const needsReload = !chrome.runtime.sendNativeMessage;
+
 const parse = (data) => (data ? JSON.parse(data) : []);
 
 async function ask(message) {
+  if (needsReload) throw new Error("확장을 새로고침해야 함");
   const answer = await chrome.runtime.sendNativeMessage(HOST, message);
   if (answer.error) throw new StoreError(`맥의 키체인에서 계정을 읽거나 저장하지 못함: ${answer.error}`);
   return answer;
@@ -20,9 +25,9 @@ async function open() {
     ({ data } = await ask({}));
     if (!inKeychain) data = await moveToKeychain(data, accounts);
   } catch (error) {
-    const reason = error instanceof StoreError ? error.message : `맥의 저장 프로그램과 연결하지 못함: ${error.message}`;
-    if (inKeychain) throw new StoreError(reason);
-    return { accounts, save: saveInBrowser, shared: false, problem: error instanceof StoreError ? reason : "" };
+    const problem = error instanceof StoreError ? error.message : `맥의 저장 프로그램과 연결하지 못함: ${error.message}`;
+    if (inKeychain) throw new StoreError(problem);
+    return { accounts, save: saveInBrowser, shared: false, problem: onMac ? problem : "" };
   }
   return { accounts: parse(data), save: (change) => changeInKeychain(data, change), shared: true };
 }

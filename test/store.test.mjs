@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { launch } from "./browser.mjs";
+import { launch, pause } from "./browser.mjs";
 
 // 사용자의 키체인은 쓰지 않고, 시험용 키체인 파일을 새로 만들어 쓴다.
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-store-"));
@@ -15,14 +15,16 @@ const build = fileURLToPath(new URL("../host/build.sh", import.meta.url));
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const open = [];
 
-async function profile({ withProgram = true } = {}) {
+const source = fileURLToPath(new URL("../extension", import.meta.url));
+
+async function profile({ withProgram = true, path: extension = source } = {}) {
   const browser = await launch();
   open.push(browser);
   const install = (path = program) => {
     mkdirSync(join(browser.profile, "NativeMessagingHosts"), { recursive: true });
     writeFileSync(join(browser.profile, "NativeMessagingHosts/otp_extension.json"), JSON.stringify({ name: "otp_extension", description: "test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
   };
-  const { id } = await browser.send("Extensions.loadUnpacked", { path: fileURLToPath(new URL("../extension", import.meta.url)) });
+  const { id } = await browser.send("Extensions.loadUnpacked", { path: extension });
   if (withProgram) install();
   const page = await browser.open(`chrome-extension://${id}/import.html`);
   await page.until(() => document.readyState === "complete" && document.querySelector(".results"));
@@ -86,6 +88,38 @@ test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그�
   assert.deepEqual([names(found), found.shared], [["처음"], false]);
   assert.match(found.problem, /거절/);
   assert.equal((await one.raw()).accounts.length, 1);
+});
+
+test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴다", async () => {
+  clear();
+  const copy = join(folder, "extension");
+  cpSync(source, copy, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
+  const older = { ...manifest, permissions: manifest.permissions.filter((name) => name !== "nativeMessaging") };
+  writeFileSync(join(copy, "manifest.json"), JSON.stringify(older));
+  const one = await profile({ path: copy });
+  await one.add([make("처음")]);
+  writeFileSync(join(copy, "manifest.json"), JSON.stringify(manifest));
+  const settings = await one.browser.open("chrome://extensions");
+  await settings.until(() => globalThis.chrome?.developerPrivate);
+  await settings.run(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }));
+  const show = async () => {
+    const popup = await one.browser.open(`chrome-extension://${one.id}/popup.html`);
+    await popup.until(() => document.body.childElementCount > 1);
+    return popup;
+  };
+  const popup = await show();
+  assert.match(await popup.run(() => document.body.innerText), /새로고침하면/);
+  await popup.run(() => { [...document.querySelectorAll("button")].find((button) => button.textContent === "새로고침").click(); });
+  let text = "";
+  for (let left = 20; left > 0 && !text.includes("처음"); left--) {
+    await pause(200);
+    text = await show().then((fresh) => fresh.run(() => document.body.innerText)).catch(() => "");
+  }
+  assert.doesNotMatch(text, /새로고침하면/);
+  const page = await one.browser.open(`chrome-extension://${one.id}/import.html`);
+  await page.until(() => document.readyState === "complete");
+  assert.deepEqual(await page.run(() => chrome.storage.local.get()), { inKeychain: true });
 });
 
 test("옮긴 뒤 프로그램이 없어지면 빈 목록 대신 까닭을 보인다", async () => {

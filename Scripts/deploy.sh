@@ -4,21 +4,24 @@ set -eu
 cd "$(dirname "$0")/.."
 extension="$HOME/Applications/otp-extension"
 program="$HOME/Library/Application Support/otp-extension/store"
-ego="$HOME/Library/Application Support/Citro Labs/ego lite"
+# ego가 어느 쪽에서 찾는지 확인하지 못해 둘 다 등록한다. 크롬의 폴더에 등록하면 크롬도 함께 쓴다.
+ego="$HOME/Library/Application Support/Citro Labs/ego lite/NativeMessagingHosts"
+chrome="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 
 fresh="$(mktemp -d)"
 trap 'rm -rf "$fresh"' EXIT
 git archive HEAD extension host | tar -x -C "$fresh"
 "$fresh/host/build.sh" "$fresh/store"
 
-mkdir -p "$extension" "$(dirname "$program")" "$ego/NativeMessagingHosts"
+mkdir -p "$extension" "$(dirname "$program")" "$ego" "$chrome"
 mv "$fresh/store" "$program"
-python3 - "$fresh/extension/manifest.json" "$program" > "$ego/NativeMessagingHosts/otp_extension.json" <<'P'
+python3 - "$fresh/extension/manifest.json" "$program" > "$ego/otp_extension.json" <<'P'
 import base64, hashlib, json, sys
 key = base64.b64decode(json.load(open(sys.argv[1]))["key"])
 extension_id = "".join(chr(ord("a") + int(digit, 16)) for digit in hashlib.sha256(key).hexdigest()[:32])
 print(json.dumps({"name": "otp_extension", "description": "인증 코드 확장의 저장소", "path": sys.argv[2],
                   "type": "stdio", "allowed_origins": [f"chrome-extension://{extension_id}/"]}, ensure_ascii=False, indent=2))
 P
+cp "$ego/otp_extension.json" "$chrome/otp_extension.json"
 rsync -a --delete "$fresh/extension/" "$extension/"
 echo "$(git rev-parse --short HEAD) -> $extension"

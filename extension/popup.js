@@ -163,6 +163,7 @@ function showList(note = "") {
   show(
     h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search), accounts.length > 0 && clock(),
       iconButton("add", "계정 추가", showAdd), iconButton("settings", "설정", showSettings)),
+    ...(store.needsReload ? [h("div", { className: "unlinked" }, h("span", {}, "새로고침하면 프로필끼리 계정을 함께 씀"), h("button", { className: "plain", type: "button", onclick: () => chrome.runtime.reload() }, "새로고침"))] : []),
     ...(note ? [h("p", { className: "unlinked", role: "status" }, note)] : []),
     ...cards, ...rows.map(([, row]) => row), none,
     ...(accounts.length ? [] : [h("p", { className: "empty" }, "저장한 계정이 없음"), h("div", { className: "menu" }, addRows())]),
@@ -308,7 +309,7 @@ async function showPhoneQr(links, at = 0) {
 try {
   const [found, tab] = await Promise.all([store.read(), currentSite()]);
   ({ accounts } = found);
-  place = found.shared ? "계정은 맥의 키체인에 저장되고, 이 맥의 프로필끼리 함께 씀" : found.problem || "계정은 이 브라우저 프로필에만 저장됨";
+  place = found.shared ? "계정은 맥의 키체인에 저장되고, 이 맥의 프로필끼리 함께 씀" : ["계정은 이 브라우저 프로필에만 저장됨", found.problem].filter(Boolean).join(". ");
   site = tab;
   showList();
 } catch (error) {
