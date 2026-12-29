@@ -139,7 +139,7 @@ test("카메라에 비춘 QR의 계정을 저장하고 카메라를 끈다", qr,
   assert.deepEqual(plain(await stored()), plain(fromPhone));
 });
 
-test("카메라가 없으면 까닭을 한 번만 알리고 다시 누를 수 있다", async () => {
+test("카메라가 없으면 까닭을 한 번만 알리고 다시 누를 수 있다", qr, async () => {
   const page = await browser.open("about:blank");
   await page.send("Page.enable");
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotFoundError'); }" });
