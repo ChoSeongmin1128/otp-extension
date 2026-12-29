@@ -4,9 +4,11 @@ export async function currentSite() {
   return { tabId: tab?.id, host: url?.protocol === "https:" ? url.host : "" };
 }
 
+// 넣으면 true, 넣을 칸이 없으면 false. 그 사이 다른 페이지로 바뀌었거나 넣을 수 없는 페이지면 오류를 낸다.
 export async function fill({ tabId, host }, code) {
-  const [page] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => location.origin });
-  if (page.result !== `https://${host}`) return false;
+  const [page] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => globalThis.origin });
+  // 사이트가 격리한(CSP sandbox) 문서는 주소가 같아도 origin이 "null"이다.
+  if (page.result !== `https://${host}`) throw new Error("다른 페이지임");
   // 확인한 문서에만 넣는다. 그 사이 페이지가 바뀌면 크롬이 거절한다.
   const [answer] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: putCode, args: [code] });
   return answer.result === true;

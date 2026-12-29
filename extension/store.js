@@ -91,13 +91,14 @@ export const updateOne = (id, change) => update((all) => {
 // 앱마다 이름을 다르게 적으므로, 같은 코드가 나오면 같은 계정으로 본다.
 export const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);
 
-function join(all, added) {
+// 주소까지 합치는 것은 이 컴퓨터의 저장소끼리 옮길 때와 그 사이트에서 읽은 QR뿐이다. 예전 파일로 합치면 끊은 연결이 되살아난다.
+function join(all, added, withHosts = true) {
   const accounts = all.map((one) => ({ ...one }));
   let count = 0;
   for (const one of added) {
     const same = accounts.find((other) => isSame(one, other));
-    if (same) same.hosts = [...new Set([...same.hosts, ...one.hosts])];
-    else {
+    if (same && withHosts) same.hosts = [...new Set([...same.hosts, ...one.hosts])];
+    if (!same) {
       accounts.push(accounts.some((other) => other.id === one.id) ? { ...one, id: crypto.randomUUID() } : { ...one });
       count += 1;
     }
@@ -105,10 +106,10 @@ function join(all, added) {
   return { accounts, count };
 }
 
-export async function add(added) {
+export async function add(added, withHosts) {
   let result;
   await update((all) => {
-    result = join(all, added);
+    result = join(all, added, withHosts);
     return result.accounts;
   });
   return result;

@@ -24,6 +24,7 @@ const pages = {
   "/none": `<p>칸 없음</p>`,
   "/grid": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input id=code autocomplete=one-time-code>`,
   "/letters": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input name=q>`,
+  "/sandbox": `<input id=code autocomplete=one-time-code>`,
   "/inner": `<input id=code autocomplete=one-time-code>`,
   "/shadow": `<div id=host></div><script>host.attachShadow({mode:"open"}).innerHTML='<input id=code autocomplete=one-time-code>'</script>`,
 };
@@ -53,6 +54,7 @@ before(async () => {
   execFileSync(process.env.OPENSSL || "openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", join(folder, "key.pem"), "-out", join(folder, "cert.pem")], { stdio: "ignore" });
   server = createServer({ key: readFileSync(join(folder, "key.pem")), cert: readFileSync(join(folder, "cert.pem")) }, (request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (request.url === "/sandbox") response.setHeader("content-security-policy", "sandbox allow-scripts");
     response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/frame" ? `<iframe src="https://inner.test:${port}/inner"></iframe>` : pages[request.url] ?? "");
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -217,6 +219,14 @@ test("이미 다른 곳에 연결된 계정의 QR은 확인 없이 연결하지 
   await page.close();
 });
 
+test("이름만 비슷하거나 이용자에게 나눠 주는 주소에서는 계정을 권하지 않는다", async () => {
+  for (const [host, count] of [["github.test", 1], ["www.github.test", 1], ["someone.github.test", 0], ["git-hub.test", 0], ["github.evil.test", 0]]) {
+    const page = await visit("/one", host);
+    assert.equal(await (await page.popup()).run(() => document.querySelectorAll(".site").length), count, host);
+    await page.close();
+  }
+});
+
 test("처음에는 계정을 연결하고, 그 뒤로는 Enter로 채운다", async () => {
   let page = await visit("/one");
   let popup = await page.popup();
@@ -313,13 +323,26 @@ test("다른 곳에 연결한 계정은 한 번 더 확인하고 연결한다", 
   await page.close();
 });
 
-test("고르는 사이 다른 사이트로 바뀌면 채우지 않는다", async () => {
+test("사이트가 격리한 문서에는 채우지도 복사하지도 않는다", async () => {
+  const page = await visit("/sandbox");
+  const popup = await page.popup();
+  await popup.run(() => { window.copied = 0; navigator.clipboard.writeText = async () => { window.copied += 1; }; });
+  await click(popup, "채우기");
+  await popup.until(() => document.body.innerText.includes("채울 수 없는 페이지"));
+  assert.equal(await popup.run(() => window.copied), 0);
+  assert.equal(await page.run(() => document.querySelector("#code").value), "");
+  await page.close();
+});
+
+test("고르는 사이 다른 사이트로 바뀌면 채우지도 복사하지도 않는다", async () => {
   const page = await visit("/one");
   const popup = await page.popup();
   await page.send("Page.navigate", { url: `https://evil.test:${port}/one` });
   await page.until(() => location.host.startsWith("evil") && document.readyState === "complete");
-  await click(popup, "채우기").catch(() => {});
-  await pause(500);
+  await popup.run(() => { window.copied = 0; navigator.clipboard.writeText = async () => { window.copied += 1; }; });
+  await click(popup, "채우기");
+  await popup.until(() => document.body.innerText.includes("채울 수 없는 페이지"));
+  assert.equal(await popup.run(() => window.copied), 0);
   assert.equal(await page.run(() => document.querySelector("#code").value), "");
   await page.close();
 });
@@ -421,6 +444,18 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
   await importer.until(() => document.querySelector(".results").innerText.includes("추가됨"));
   const withoutId = (list) => list.map((account) => ({ ...account, id: "" }));
   assert.deepEqual(withoutId(await stored()), withoutId(before));
+
+  // 연결을 끊은 뒤 예전 파일을 다시 넣어도 끊은 채로 있다.
+  await importer.run(async (content) => {
+    const { accounts } = await chrome.storage.local.get();
+    await chrome.storage.local.set({ accounts: accounts.map((one) => ({ ...one, hosts: [] })) });
+    const files = new DataTransfer();
+    files.items.add(new File([content], "backup.json", { type: "application/json" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
+  }, readFileSync(join(folder, saved()), "utf8"));
+  await enter("made up test phrase");
+  await importer.until(() => document.querySelector(".results").innerText.includes("이미 있음"));
+  assert.deepEqual((await stored()).flatMap((account) => account.hosts), []);
 });
 
 test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", qr, async () => {

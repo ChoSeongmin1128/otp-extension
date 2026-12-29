@@ -1,2 +1,2 @@
 #!/bin/sh
-exec "$(git rev-parse --show-toplevel)/Scripts/check-commits.py" push "$2"
+exec "$(git rev-parse --show-toplevel)/Scripts/check-commits.py" push "$1"

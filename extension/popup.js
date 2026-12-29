@@ -87,18 +87,27 @@ async function fillOrCopy(account, say) {
   ({ accounts } = await store.read());
   const current = accounts.find((one) => one.id === account.id && one.hosts.includes(site.host));
   if (!current) return showList("그사이 연결이 바뀌어 채우지 않음");
-  const filled = await fill(site, await codeFor(current)).catch(() => false);
+  let filled;
+  try {
+    filled = await fill(site, await codeFor(current));
+  } catch {
+    // 가짜 페이지로 바뀐 것일 수 있어, 붙여 넣지 않게 복사도 하지 않는다.
+    return showList("페이지가 바뀌었거나 채울 수 없는 페이지라 채우지 않음");
+  }
   if (filled) return window.close();
   await copy(account);
   say("입력 칸을 찾지 못해 복사함");
 }
 
 // 도메인의 이름과 계정의 이름이 같은지 본다. github.evil.com의 github처럼 앞에 붙인 이름은 누구나 만들 수 있어 보지 않는다.
+// someone.github.io처럼 서비스가 이용자에게 나눠 주는 주소는 .com이 아닌 곳에 많아, 그런 곳은 앞에 붙인 이름이 없을 때만 권한다.
 function nameMatches(account) {
   const labels = site.host.split(":")[0].split(".");
   const twoPart = labels.length > 2 && labels.at(-1).length === 2 && /^(co|com|or|org|go|gov|ne|net|ac|edu|re|pe)$/.test(labels.at(-2));
-  const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  return plain(account.issuer) === plain(labels.at(twoPart ? -3 : -2) ?? "");
+  const own = labels.slice(twoPart ? -3 : -2);
+  const isShared = !twoPart && labels.at(-1) !== "com" && labels.length > 2 && labels[0] !== "www";
+  const words = account.issuer.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return own.length > 1 && !isShared && [words.join(""), words.join("-")].includes(own[0]);
 }
 
 async function link(account) {
@@ -111,8 +120,7 @@ function linkCard(candidates) {
   let chosen = null;
   const button = h("button", { className: "main", type: "button", disabled: true, onclick: async () => {
     const account = await link(chosen);
-    await fillOrCopy(account, () => {});
-    showList("입력 칸을 찾지 못해 복사함");
+    await fillOrCopy(account, showList);
   } }, "연결하고 채우기");
   const picks = candidates.map((account) => h("label", { className: "row" }, h("input", { type: "radio", name: "account", onchange: () => { chosen = account; button.disabled = false; } }), label(account)));
   return h("section", { className: "site" },

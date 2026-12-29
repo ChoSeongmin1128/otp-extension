@@ -2,6 +2,7 @@
 // 브라우저가 부를 때만 켜지고 한 번 답하면 끝난다.
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#include <libproc.h>
 #include <mach-o/dyld.h>
 #include <sys/file.h>
 
@@ -9,13 +10,30 @@
 // 브라우저를 새로 띄워 같은 ID의 확장을 넣는 프로그램까지는 막지 못한다. 같은 사용자의 프로그램은 확장 파일도 고칠 수 있다.
 static NSString *const kBrowsers = @"anchor apple generic and ((identifier \"com.citrolabs.ego.lite\" and certificate leaf[subject.OU] = \"JGQLC6YQYJ\") or (identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\"))";
 
+// 커널이 프로세스마다 적어 두는 값. SDK의 헤더에는 없고 XNU의 proc_info_private.h에 있다.
+struct Process {
+  uint8_t uuid[16];
+  uint64_t identifier, parent;
+  int32_t version, versionOfParentAtStart;
+  uint64_t reserved[2];
+};
+enum { kProcess = 17 };
+
+// 이 프로그램을 부른 뒤 exec으로 브라우저가 된 프로그램은 PID가 그대로라 서명으로는 가릴 수 없다. exec하면 version이 바뀐다.
+static BOOL parentIsUnchanged(void) {
+  struct Process here, parent;
+  return proc_pidinfo(getpid(), kProcess, 1, &here, sizeof here) == sizeof here &&
+         proc_pidinfo(getppid(), kProcess, 1, &parent, sizeof parent) == sizeof parent &&
+         here.versionOfParentAtStart == parent.version;
+}
+
 static BOOL calledByBrowser(void) {
   SecCodeRef code = NULL;
   SecRequirementRef requirement = NULL;
   NSDictionary *parent = @{(__bridge id)kSecGuestAttributePid : @(getppid())};
   return SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)parent, kSecCSDefaultFlags, &code) == errSecSuccess &&
          SecRequirementCreateWithString((__bridge CFStringRef)kBrowsers, kSecCSDefaultFlags, &requirement) == errSecSuccess &&
-         SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
+         SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess && parentIsUnchanged();
 }
 
 static NSMutableDictionary *item(void) {

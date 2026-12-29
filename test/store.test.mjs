@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toBase32 } from "../extension/otp.js";
-import { launch, pause, testExtension } from "./browser.mjs";
+import { CHROME, launch, pause, testExtension } from "./browser.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-store-"));
 const host = (name) => fileURLToPath(new URL(`../host/${name}`, import.meta.url));
@@ -220,6 +220,23 @@ test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: o
   const stolen = execFileSync(other, { input: Buffer.concat([head, message]) }).subarray(4).toString();
   assert.match(stolen, /error/);
   assert.equal(stolen.includes(make("처음").secret), false);
+});
+
+test("부른 뒤에 크롬으로 바뀐 프로그램은 키를 읽지 못한다", { skip: onWindows }, async () => {
+  clear();
+  const one = await profile();
+  await one.add([make("처음")]);
+  const [question, answer] = [join(folder, "question"), join(folder, "answer")];
+  execFileSync("mkfifo", [question]);
+  const disguised = spawn("/bin/bash", ["-c", `"$1" < "$2" > "$3" & exec "$4" --headless --use-mock-keychain --no-first-run --disable-background-networking --user-data-dir="$5" about:blank`, "bash", program, question, answer, CHROME, join(folder, "disguised")], { stdio: "ignore" });
+  try {
+    for (let left = 60; !execFileSync("ps", ["-o", "command=", "-p", disguised.pid]).includes("--headless") && left > 0; left--) await pause(50);
+    writeFileSync(question, Buffer.concat([Buffer.from([2, 0, 0, 0]), Buffer.from("{}")]));
+    for (let left = 60; !readFileSync(answer).length && left > 0; left--) await pause(50);
+    assert.match(readFileSync(answer).subarray(4).toString(), /허용하지 않은/);
+  } finally {
+    disguised.kill();
+  }
 });
 
 test("윈도우의 저장 파일에는 계정이 그대로 보이지 않는다", { skip: !onWindows }, async () => {
