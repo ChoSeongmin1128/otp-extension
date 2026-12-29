@@ -228,6 +228,7 @@ test("부른 뒤에 크롬으로 바뀐 프로그램은 키를 읽지 못한다"
   await one.add([make("처음")]);
   const [question, answer] = [join(folder, "question"), join(folder, "answer")];
   execFileSync("mkfifo", [question]);
+  writeFileSync(answer, "");
   const disguised = spawn("/bin/bash", ["-c", `"$1" < "$2" > "$3" & exec "$4" --headless --use-mock-keychain --no-first-run --disable-background-networking --user-data-dir="$5" about:blank`, "bash", program, question, answer, CHROME, join(folder, "disguised")], { stdio: "ignore" });
   try {
     for (let left = 60; !execFileSync("ps", ["-o", "command=", "-p", disguised.pid]).includes("--headless") && left > 0; left--) await pause(50);
