@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>계정 가져오기</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icons/32.png">
+<body>
+<main class="tab">
+  <h1>계정 가져오기</h1>
+  <section id="camera" hidden>
+    <video muted playsinline></video>
+    <p class="message" role="status"></p>
+  </section>
+  <button id="start" class="plain" type="button" hidden>카메라로 읽기</button>
+  <label class="drop">
+    <span>QR을 캡처한 이미지나 내보낸 파일을 끌어다 놓거나, 붙여넣음</span>
+    <span class="plain">파일 선택</span>
+    <input type="file" accept="image/*,.json" multiple>
+  </label>
+  <div id="password"></div>
+  <ul class="results" role="status"></ul>
+</main>
+<script type="module" src="import.js"></script>
+</body>
+</html>

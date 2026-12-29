@@ -1,0 +1,246 @@
+import { MIN_PASSWORD, writeBackup } from "./backup.js";
+import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
+import { currentSite, fill } from "./page.js";
+import * as store from "./store.js";
+import { form, h, icon, password } from "./ui.js";
+
+let accounts = [];
+let site = { host: "" };
+let ticks = [];
+let timer = 0;
+
+function show(...children) {
+  document.body.classList.remove("wide");
+  document.body.replaceChildren(...children.flat());
+  document.body.querySelector("[autofocus], input")?.focus();
+  tick();
+}
+
+function tick() {
+  clearTimeout(timer);
+  ticks = ticks.filter(({ element }) => element.isConnected);
+  for (const { refresh } of ticks) refresh();
+  if (ticks.length) timer = setTimeout(tick, 1000 - (Date.now() % 1000));
+}
+
+const iconButton = (name, label, onclick) => h("button", { className: "icon", type: "button", title: label, ariaLabel: label, onclick }, icon(name));
+const titleBar = (title, back = showList) => h("header", { className: "bar" }, iconButton("back", "뒤로", back), h("h1", {}, title));
+const menuRow = (name, title, note, onclick) => h("button", { className: "row", type: "button", onclick }, icon(name), h("div", {}, h("b", {}, title), note && h("small", {}, note)));
+const label = (account) => h("div", {}, h("b", {}, account.issuer), h("small", {}, account.name));
+const spaced = (code) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
+
+function liveCode(account, element, draw) {
+  let step = null;
+  let code = "";
+  const refresh = async () => {
+    const now = Math.floor(Date.now() / 1000 / account.period);
+    if (now !== step) {
+      step = now;
+      code = await codeFor(account);
+    }
+    draw(spaced(code), secondsLeft(account));
+  };
+  ticks.push({ element, refresh });
+}
+
+const copy = async (account) => navigator.clipboard.writeText(await codeFor(account));
+
+function siteCard(account, isFirst) {
+  const number = h("span");
+  const left = h("small");
+  const time = h("i");
+  const message = h("p", { className: "message", hidden: true, role: "status" });
+  liveCode(account, number, (code, seconds) => {
+    number.textContent = code;
+    left.textContent = `${seconds}초`;
+    time.style.transform = `scaleX(${seconds / account.period})`;
+  });
+  const say = (text) => { message.textContent = text; message.hidden = false; };
+  return h("section", { className: "site" },
+    h("div", { className: "host" }, site.host), label(account),
+    h("div", { className: "code" }, number, left), h("div", { className: "time" }, time),
+    h("div", { className: "actions" },
+      h("button", { className: "main", type: "button", id: isFirst ? "enter" : "", onclick: () => fillOrCopy(account, say) }, "채우기", isFirst && h("kbd", {}, "Enter")),
+      h("button", { className: "plain", type: "button", onclick: async () => { await copy(account); say("복사됨"); } }, icon("copy"), "복사")),
+    message);
+}
+
+async function fillOrCopy(account, say) {
+  const filled = await fill(site, await codeFor(account)).catch(() => false);
+  if (filled) return window.close();
+  await copy(account);
+  say("입력 칸을 찾지 못해 복사함");
+}
+
+function nameMatches(account) {
+  const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const parts = site.host.split(":")[0].split(".").slice(0, -1).map(plain);
+  return parts.includes(plain(account.issuer));
+}
+
+async function link(account) {
+  accounts = await store.update((all) => all.map((one) => (one.id === account.id ? { ...one, hosts: [...new Set([...one.hosts, site.host])] } : one)));
+  return accounts.find((one) => one.id === account.id);
+}
+
+function linkCard(candidates) {
+  let chosen = candidates[0];
+  const message = h("p", { className: "message", hidden: true, role: "status" });
+  const picks = candidates.map((account) => h("label", { className: "row" }, h("input", { type: "radio", name: "account", checked: account === chosen, onchange: () => { chosen = account; } }), label(account)));
+  return h("section", { className: "site" },
+    h("div", { className: "host" }, site.host), h("p", {}, "이 사이트에서 쓸 계정"), picks,
+    h("div", { className: "actions" }, h("button", { className: "main", type: "button", id: "enter", onclick: async () => {
+      const account = await link(chosen);
+      await fillOrCopy(account, () => {});
+      showList("입력 칸을 찾지 못해 복사함");
+    } }, "연결하고 채우기")),
+    message);
+}
+
+function showPick() {
+  show(titleBar(`${site.host}에서 쓸 계정`), accounts.map((account) => h("button", { className: "row", type: "button", onclick: async () => { await link(account); showList(); } }, label(account))));
+}
+
+function accountRow(account) {
+  const code = h("div", { className: "code", hidden: true });
+  const mark = icon("copy");
+  const row = h("button", { className: "row", type: "button", title: "복사", onclick: async () => {
+    await copy(account);
+    mark.replaceWith(icon("done"));
+    if (code.hidden) {
+      code.hidden = false;
+      liveCode(account, code, (text, seconds) => code.replaceChildren(text, " ", h("small", {}, `${seconds}초`)));
+      tick();
+    }
+    row.title = "복사됨";
+  } }, label(account), code, mark);
+  return row;
+}
+
+function showList(note = "") {
+  const linked = site.host ? accounts.filter((account) => account.hosts.includes(site.host)) : [];
+  const similar = site.host && !linked.length ? accounts.filter(nameMatches) : [];
+  const others = accounts.filter((account) => !linked.includes(account));
+  const rows = others.map((account) => [account, accountRow(account)]);
+  const search = h("input", { type: "search", placeholder: "검색", ariaLabel: "검색", autofocus: true });
+  const cards = linked.length ? linked.map((account, index) => siteCard(account, index === 0))
+    : similar.length ? [linkCard(similar)]
+      : site.host && accounts.length ? [h("div", { className: "unlinked" }, h("span", {}, site.host), h("button", { className: "plain", type: "button", onclick: showPick }, "계정 연결"))] : [];
+  const none = h("p", { className: "empty", hidden: true }, "찾는 계정이 없음");
+  search.addEventListener("input", () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const [account, row] of rows) {
+      const text = `${account.issuer} ${account.name}`.toLowerCase();
+      row.hidden = !words.every((word) => text.includes(word));
+      shown += row.hidden ? 0 : 1;
+    }
+    for (const card of cards) card.hidden = words.length > 0 && linked.length === 0;
+    none.hidden = shown > 0 || !words.length;
+  });
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    const target = search.value.trim() ? rows.find(([, row]) => !row.hidden)?.[1] : document.getElementById("enter");
+    target?.click();
+  });
+  show(
+    h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search),
+      iconButton("add", "계정 추가", showAdd), iconButton("settings", "설정", showSettings)),
+    ...(note ? [h("p", { className: "unlinked", role: "status" }, note)] : []),
+    ...cards, ...rows.map(([, row]) => row), none,
+    ...(accounts.length ? [] : [h("p", { className: "empty" }, "저장한 계정이 없음"), h("div", { className: "menu" }, addRows())]),
+  );
+}
+
+const openTab = (path) => { chrome.tabs.create({ url: path }); window.close(); };
+const addRows = () => [
+  menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", readPage),
+  menuRow("camera", "Google Authenticator에서 가져오기", "폰에서 내보낸 QR", () => openTab("import.html#camera")),
+];
+
+function showAdd() {
+  show(titleBar("계정 추가"), h("div", { className: "menu" }, addRows()));
+}
+
+async function readPage() {
+  try {
+    const { readImage } = await import("./qr.js");
+    const found = (await readImage(await chrome.tabs.captureVisibleTab({ format: "png" }))).map(readQr);
+    if (!found.length) throw new QrError("QR을 찾지 못함. QR이 화면에 모두 보이게 한 뒤 다시 누름");
+    const skipped = found.flatMap((one) => one.skipped);
+    if (skipped.length) throw new QrError(`지원하지 않는 방식의 계정: ${skipped.join(", ")}`);
+    const read = found.flatMap((one) => one.accounts);
+    const added = read.length === 1 && site.host ? [{ ...read[0], hosts: [site.host] }] : read;
+    const result = await store.add(added);
+    accounts = result.accounts;
+    showList(result.count ? `${result.count}개 추가됨` : "이미 있는 계정임");
+  } catch (error) {
+    show(titleBar("계정 추가"), h("p", { className: "form message bad", role: "alert" }, error instanceof QrError ? error.message : "이 페이지는 읽을 수 없음"), h("div", { className: "menu" }, addRows()));
+  }
+}
+
+function showSettings() {
+  show(titleBar("설정"), h("div", { className: "menu" },
+    menuRow("list", "계정 관리", "", showManage),
+    menuRow("phone", "폰으로 옮기기", "Google Authenticator로 읽는 QR", showPhone),
+    menuRow("save", "암호화된 파일로 내보내기", "", showBackup),
+    menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))));
+}
+
+function showBackup() {
+  const first = password(`비밀번호(${MIN_PASSWORD}자 이상)`, { minLength: MIN_PASSWORD, autofocus: true });
+  const again = password("비밀번호 확인");
+  show(titleBar("암호화된 파일로 내보내기", showSettings), form([first, again,
+    h("p", { className: "message" }, "이 파일을 가져올 때 같은 비밀번호가 필요함. 잊으면 파일을 열 수 없음."),
+    h("button", { className: "main" }, "내보내기")], async () => {
+    if (first.value !== again.value) throw new Error("두 비밀번호가 다름");
+    const url = URL.createObjectURL(new Blob([await writeBackup(accounts, first.value)], { type: "application/json" }));
+    h("a", { href: url, download: `인증 코드 ${new Date().toLocaleDateString("sv")}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showList("파일을 내보냄");
+  }));
+}
+
+function showManage() {
+  show(titleBar("계정 관리", showSettings), accounts.length ? accounts.map((account) => menuRow("back", account.issuer, account.name, () => showAccount(account))) : h("p", { className: "empty" }, "저장한 계정이 없음"));
+  for (const row of document.querySelectorAll("button.row > svg")) row.remove();
+}
+
+function showAccount(account) {
+  const save = async (change) => {
+    accounts = await store.update((all) => all.flatMap((one) => (one.id === account.id ? change(one) : [one])));
+    const left = accounts.find((one) => one.id === account.id);
+    if (left) showAccount(left);
+    else showManage();
+  };
+  const confirm = h("div", { className: "form", hidden: true },
+    h("p", {}, "이 계정을 확장에서 삭제함. 되돌릴 수 없음."),
+    h("button", { className: "main danger", type: "button", onclick: () => save(() => []) }, "삭제"));
+  show(titleBar("계정 관리", showManage), h("div", { className: "row" }, label(account), iconButton("remove", "삭제", () => { confirm.hidden = false; })), confirm,
+    account.hosts.length ? account.hosts.map((host) => h("div", { className: "row" }, h("div", {}, host), h("button", { className: "plain", type: "button", onclick: () => save((one) => [{ ...one, hosts: one.hosts.filter((other) => other !== host) }]) }, "연결 해제")))
+      : h("p", { className: "empty" }, "연결한 사이트가 없음"));
+}
+
+function showPhone() {
+  const boxes = accounts.map((account) => [account, h("input", { type: "checkbox", checked: accounts.length === 1 })]);
+  const body = form(h("button", { className: "main" }, "QR 보기"), async () => {
+    const chosen = boxes.filter(([, box]) => box.checked).map(([account]) => account);
+    if (!chosen.length) throw new Error("옮길 계정을 고르지 않음");
+    await showPhoneQr(phoneLinks(chosen));
+  });
+  show(titleBar("폰으로 옮기기", showSettings), ...(accounts.length ? [boxes.map(([account, box]) => h("label", { className: "row" }, box, label(account))), body] : [h("p", { className: "empty" }, "저장한 계정이 없음")]));
+}
+
+async function showPhoneQr(links, at = 0) {
+  const { drawQr } = await import("./qr-draw.js");
+  const canvas = h("canvas");
+  drawQr(canvas, links[at].link);
+  show(titleBar("폰으로 옮기기", showPhone), h("div", { className: "qr" }, canvas,
+    h("p", {}, "폰의 Google Authenticator에서 ", h("b", {}, "QR 코드 스캔")),
+    h("small", {}, links[at].accounts.map((account) => account.issuer).join(", ")),
+    links.length > 1 && h("button", { className: "main", type: "button", autofocus: true, onclick: () => (at + 1 < links.length ? showPhoneQr(links, at + 1) : showList()) }, at + 1 < links.length ? `다음 QR(${at + 1}/${links.length})` : "완료")));
+  document.body.classList.add("wide");
+}
+
+[accounts, site] = await Promise.all([store.read(), currentSite()]);
+showList();

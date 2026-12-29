@@ -1,0 +1,49 @@
+export async function currentSite() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const url = tab?.url ? new URL(tab.url) : null;
+  return { tabId: tab?.id, host: url?.protocol === "https:" ? url.host : "" };
+}
+
+export async function fill({ tabId, host }, code) {
+  const [page] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => location.origin });
+  if (page.result !== `https://${host}`) return false;
+  // 확인한 문서에만 넣는다. 그 사이 페이지가 바뀌면 크롬이 거절한다.
+  const [answer] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: putCode, args: [code] });
+  return answer.result === true;
+}
+
+function putCode(code) {
+  const inputs = [];
+  const collect = (root) => {
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) collect(element.shadowRoot);
+      if (element.localName !== "input" || element.disabled || element.readOnly) continue;
+      if (["text", "tel", "number", "password"].includes(element.type) && element.checkVisibility({ visibilityProperty: true })) inputs.push(element);
+    }
+  };
+  collect(document);
+
+  const put = (input, text) => {
+    input.focus();
+    input.value = text;
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: text, inputType: "insertText" }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  const single = inputs.filter((input) => input.maxLength === 1);
+  if (single.length === code.length) {
+    single.forEach((input, index) => put(input, code[index]));
+    return single.every((input, index) => input.value === code[index]);
+  }
+
+  const fits = inputs.filter((input) => input.maxLength < 0 || input.maxLength >= code.length);
+  const describes = (input) => [input.name, input.id, input.placeholder, input.ariaLabel, ...Array.from(input.labels ?? [], (label) => label.textContent)].join(" ");
+  const named = /otp|2fa|mfa|two.?factor|one.?time|verification.?code|auth\w*.?code|security.?code|인증.?(번호|코드)|보안.?코드/i;
+  const active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
+  const input = fits.find((one) => one.autocomplete.includes("one-time-code"))
+    ?? fits.find((one) => named.test(describes(one)))
+    ?? fits.find((one) => one === active && one.type !== "password");
+  if (!input) return false;
+  put(input, code);
+  return input.value === code;
+}

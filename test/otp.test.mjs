@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { codeFor, fromBase32, QrError, phoneLinks, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
+
+const setup = (query, label = "Example:tester") => `${"otpauth"}://totp/${encodeURIComponent(label)}?${query}`;
+const seed = (length) => toBase32(new TextEncoder().encode("1234567890".repeat(7).slice(0, length)));
+
+test("RFC 6238 부록 B의 값과 같다", async () => {
+  const expected = { "SHA-1": [20, "94287082", "07081804", "65353130"], "SHA-256": [32, "46119246", "68084774", "77737706"], "SHA-512": [64, "90693936", "25091201", "47863826"] };
+  for (const [algorithm, [length, ...codes]] of Object.entries(expected)) {
+    const account = { secret: seed(length), algorithm, digits: 8, period: 30 };
+    assert.deepEqual(await Promise.all([59, 1111111109, 20000000000].map((at) => codeFor(account, at * 1000))), codes);
+  }
+});
+
+test("base32는 되돌려도 같다", () => {
+  for (let length = 1; length < 40; length++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(length));
+    assert.deepEqual(fromBase32(toBase32(bytes)), bytes);
+  }
+});
+
+test("사이트의 QR을 읽는다", () => {
+  const { accounts: [one] } = readQr(setup("secret=jbsw y3dp-ehpk3pxp&issuer=Example&digits=8&period=60&algorithm=SHA256"));
+  assert.deepEqual({ ...one, id: 0 }, { id: 0, issuer: "Example", name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-256", digits: 8, period: 60, hosts: [] });
+  assert.equal(readQr(setup("secret=JBSWY3DPEHPK3PXP", "이름만")).accounts[0].issuer, "이름만");
+});
+
+test("잘못된 QR을 거절한다", () => {
+  for (const text of ["", "https://example.com", setup("issuer=A"), setup("secret=1890"), setup("secret=JBSWY3DPEHPK3PXP&digits=99"), setup("secret=JBSWY3DPEHPK3PXP&period=0"),
+    `${"otpauth"}-migration://offline?data=${encodeURIComponent(btoa("\x0a\x7f\x01"))}`, `${"otpauth"}-migration://offline`]) assert.throws(() => readQr(text), QrError, text);
+});
+
+test("횟수로 바뀌는 코드는 건너뛰고 이름을 알린다", () => {
+  assert.deepEqual(readQr(setup("secret=JBSWY3DPEHPK3PXP&counter=1").replace("totp", "hotp")), { accounts: [], skipped: ["Example:tester"] });
+});
+
+test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이 나온다", () => {
+  const make = (index, more = {}) => ({ id: "", issuer: `서비스 ${index}`, name: `tester+${index}@example.com`, secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
+  const accounts = [...Array.from({ length: 23 }, (_, index) => make(index)), make(30, { digits: 8, algorithm: "SHA-512" }), make(31, { period: 60 }), make(32, { digits: 7 })];
+  const links = phoneLinks(accounts);
+  assert.deepEqual(links.map((one) => one.accounts.length), [1, 1, 10, 10, 4]);
+  const plain = (list) => list.map((one) => ({ ...one, id: "" })).sort((a, b) => a.issuer.localeCompare(b.issuer));
+  assert.deepEqual(plain(links.flatMap(({ link }) => readQr(link).accounts)), plain(accounts));
+  assert.match(phoneLinks([accounts[0]])[0].link, /^otpauth:\/\/totp/);
+});
+
+test("남은 시간을 센다", () => {
+  assert.equal(secondsLeft({ period: 30 }, 0), 30);
+  assert.equal(secondsLeft({ period: 30 }, 29_999), 1);
+});

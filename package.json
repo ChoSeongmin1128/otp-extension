@@ -1,0 +1,9 @@
+{
+  "name": "otp-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "deploy": "Scripts/deploy.sh"
+  }
+}
