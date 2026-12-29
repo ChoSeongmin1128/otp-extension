@@ -7,11 +7,52 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launch, pause } from "./browser.mjs";
 
-// 사용자의 키체인은 쓰지 않고, 시험용 키체인 파일을 새로 만들어 쓴다.
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-store-"));
+const host = (name) => fileURLToPath(new URL(`../host/${name}`, import.meta.url));
+const describe = (path, id) => JSON.stringify({ name: "otp_extension", description: "test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] });
+
+// 사용자의 키체인은 쓰지 않고, 시험용 키체인 파일을 새로 만들어 쓴다.
 const keychain = join(folder, "test.keychain-db");
-const program = join(folder, "store");
-const build = fileURLToPath(new URL("../host/build.sh", import.meta.url));
+const mac = {
+  program: join(folder, "store"),
+  build() {
+    execFileSync("security", ["create-keychain", "-p", "test", keychain]);
+    execFileSync(host("mac/build.sh"), [this.program, keychain]);
+  },
+  register(browser, id, path) {
+    mkdirSync(join(browser.profile, "NativeMessagingHosts"), { recursive: true });
+    writeFileSync(join(browser.profile, "NativeMessagingHosts/otp_extension.json"), describe(path, id));
+  },
+  unregister() {},
+  clear: () => spawnSync("security", ["delete-generic-password", "-s", "otp-extension", keychain]),
+  cleanup: () => spawnSync("security", ["delete-keychain", keychain]),
+};
+
+// 윈도우는 등록하는 자리가 컴퓨터에 하나라, 쓰던 값을 적어 두었다가 되돌린다. 계정 파일은 프로그램 옆에 생겨 시험 폴더에만 남는다.
+const registry = "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\otp_extension";
+const registered = () => spawnSync("reg", ["query", registry, "/ve"], { encoding: "utf8" }).stdout.match(/REG_SZ\s+(.+?)\r?\n/)?.[1];
+const windows = {
+  program: join(folder, "store.exe"),
+  build() {
+    this.before = registered();
+    execFileSync("cmd", ["/c", host("windows/build.cmd"), this.program]);
+  },
+  register(browser, id, path) {
+    const file = join(folder, "otp_extension.json");
+    writeFileSync(file, describe(path, id));
+    execFileSync("reg", ["add", registry, "/ve", "/d", file, "/f"]);
+  },
+  unregister: () => spawnSync("reg", ["delete", registry, "/f"]),
+  clear: () => rmSync(join(folder, "accounts.dat"), { force: true }),
+  cleanup() {
+    if (this.before) execFileSync("reg", ["add", registry, "/ve", "/d", this.before, "/f"]);
+    else this.unregister();
+  },
+};
+const onWindows = process.platform === "win32";
+const computer = onWindows ? windows : mac;
+const { program } = computer;
+const clear = () => computer.clear();
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const open = [];
 
@@ -20,12 +61,10 @@ const source = fileURLToPath(new URL("../extension", import.meta.url));
 async function profile({ withProgram = true, path: extension = source } = {}) {
   const browser = await launch();
   open.push(browser);
-  const install = (path = program) => {
-    mkdirSync(join(browser.profile, "NativeMessagingHosts"), { recursive: true });
-    writeFileSync(join(browser.profile, "NativeMessagingHosts/otp_extension.json"), JSON.stringify({ name: "otp_extension", description: "test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
-  };
+  const install = (path = program) => computer.register(browser, id, path);
   const { id } = await browser.send("Extensions.loadUnpacked", { path: extension });
   if (withProgram) install();
+  else computer.unregister();
   const page = await browser.open(`chrome-extension://${id}/import.html`);
   await page.until(() => document.readyState === "complete" && document.querySelector(".results"));
   return {
@@ -36,16 +75,12 @@ async function profile({ withProgram = true, path: extension = source } = {}) {
   };
 }
 const names = ({ accounts }) => accounts.map((account) => account.issuer);
-const clear = () => spawnSync("security", ["delete-generic-password", "-s", "otp-extension", keychain]);
 
-before(() => {
-  execFileSync("security", ["create-keychain", "-p", "test", keychain]);
-  execFileSync(build, [program, keychain]);
-});
+before(() => computer.build());
 after(async () => {
   await Promise.all(open.map((browser) => browser.close()));
-  spawnSync("security", ["delete-keychain", keychain]);
-  rmSync(folder, { recursive: true, force: true });
+  computer.cleanup();
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test("두 프로필이 같은 계정을 보고, 함께 저장해도 빠지지 않는다", async () => {
@@ -58,8 +93,8 @@ test("두 프로필이 같은 계정을 보고, 함께 저장해도 빠지지 �
   const seen = names(await one.read());
   assert.equal(seen.length, 21);
   assert.deepEqual(names(await two.read()), seen);
-  assert.equal((await one.read()).shared, true);
-  assert.deepEqual(await one.raw(), { inKeychain: true });
+  assert.match((await one.read()).place, /함께 씀/);
+  assert.deepEqual(await one.raw(), { moved: true });
 });
 
 test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다", async () => {
@@ -67,17 +102,17 @@ test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
   await one.add([make("개인"), make("둘 다", { hosts: ["a.test"] })]);
   await two.add([make("둘 다", { hosts: ["b.test"] }), make("회사")]);
-  assert.equal((await one.read()).shared, false);
+  assert.match((await one.read()).place, /이 브라우저 프로필에만/);
   one.install();
   two.install();
   assert.deepEqual(names(await one.read()), ["개인", "둘 다"]);
   assert.deepEqual(names(await two.read()), ["개인", "둘 다", "회사"]);
   const { accounts } = await one.read();
   assert.deepEqual(accounts.find((account) => account.issuer === "둘 다").hosts, ["a.test", "b.test"]);
-  assert.deepEqual(await one.raw(), { inKeychain: true });
+  assert.deepEqual(await one.raw(), { moved: true });
 });
 
-test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그대로 쓴다", async () => {
+test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그대로 쓴다", { skip: onWindows }, async () => {
   clear();
   const one = await profile({ withProgram: false });
   await one.add([make("처음")]);
@@ -85,8 +120,8 @@ test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그�
   writeFileSync(refusing, `#!/bin/sh\nprintf '\\022\\000\\000\\000{"error":"거절"}'\n`, { mode: 0o755 });
   one.install(refusing);
   const found = await one.read();
-  assert.deepEqual([names(found), found.shared], [["처음"], false]);
-  assert.match(found.problem, /거절/);
+  assert.deepEqual(names(found), ["처음"]);
+  assert.match(found.place, /이 브라우저 프로필에만.*거절/);
   assert.equal((await one.raw()).accounts.length, 1);
 });
 
@@ -119,7 +154,7 @@ test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴
   assert.doesNotMatch(text, /새로고침하면/);
   const page = await one.browser.open(`chrome-extension://${one.id}/import.html`);
   await page.until(() => document.readyState === "complete");
-  assert.deepEqual(await page.run(() => chrome.storage.local.get()), { inKeychain: true });
+  assert.deepEqual(await page.run(() => chrome.storage.local.get()), { moved: true });
 });
 
 test("옮긴 뒤 프로그램이 없어지면 빈 목록 대신 까닭을 보인다", async () => {
@@ -134,7 +169,7 @@ test("옮긴 뒤 프로그램이 없어지면 빈 목록 대신 까닭을 보인
   assert.deepEqual(names(await one.read()), ["처음"]);
 });
 
-test("브라우저가 아닌 프로그램은 키를 읽지 못한다", async () => {
+test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: onWindows }, async () => {
   clear();
   const one = await profile();
   await one.add([make("처음")]);
@@ -143,8 +178,18 @@ test("브라우저가 아닌 프로그램은 키를 읽지 못한다", async () 
   head.writeUInt32LE(message.length);
   assert.match(execFileSync(program, { input: Buffer.concat([head, message]) }).subarray(4).toString(), /허용하지 않은/);
   const other = join(folder, "other");
-  execFileSync("sh", ["-c", `sed 's/calledByBrowser())/calledByBrowser() \\&\\& 0)/' '${fileURLToPath(new URL("../host/main.m", import.meta.url))}' > '${folder}/other.m' && xcrun clang -fobjc-arc '-DTEST_KEYCHAIN="${keychain}"' -framework Foundation -framework Security '${folder}/other.m' -o '${other}'`]);
+  execFileSync("sh", ["-c", `sed 's/calledByBrowser())/calledByBrowser() \\&\\& 0)/' '${host("mac/main.m")}' > '${folder}/other.m' && xcrun clang -fobjc-arc '-DTEST_KEYCHAIN="${keychain}"' -framework Foundation -framework Security '${folder}/other.m' -o '${other}'`]);
   const stolen = execFileSync(other, { input: Buffer.concat([head, message]) }).subarray(4).toString();
   assert.match(stolen, /error/);
   assert.doesNotMatch(stolen, /JBSWY3DPEHPK3PXP/);
+});
+
+test("윈도우의 저장 파일에는 계정이 그대로 보이지 않는다", { skip: !onWindows }, async () => {
+  clear();
+  const one = await profile();
+  const tricky = make("따옴표 \" 역빗금 \\ 줄\n바꿈 😀");
+  await one.add([tricky]);
+  assert.deepEqual(names(await one.read()), [tricky.issuer]);
+  const file = readFileSync(join(folder, "accounts.dat"));
+  assert.equal(file.includes(tricky.secret) || file.includes(Buffer.from(tricky.secret, "utf16le")), false);
 });

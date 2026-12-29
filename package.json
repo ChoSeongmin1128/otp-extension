@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test \"test/*.test.mjs\"",
-    "deploy": "Scripts/deploy.sh"
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "deploy": "Scripts/deploy.sh",
+    "deploy:windows": "Scripts/deploy-windows.sh"
   }
 }

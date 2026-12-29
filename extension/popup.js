@@ -122,13 +122,13 @@ function accountRow(account) {
   const code = h("div", { className: "code", hidden: true });
   const mark = icon("copy");
   const row = h("button", { className: "row", type: "button", title: "복사", onclick: async () => {
-    await copy(account);
-    mark.replaceWith(icon("done"));
     if (code.hidden) {
       code.hidden = false;
       liveCode(account, code, (text, seconds) => code.replaceChildren(text, " ", h("small", {}, `${seconds}초`)));
       tick();
     }
+    await copy(account);
+    mark.replaceWith(icon("done"));
     row.title = "복사됨";
   } }, label(account), code, mark);
   return row;
@@ -203,7 +203,7 @@ function showSettings() {
     menuRow("phone", "폰으로 옮기기", "Google Authenticator로 읽는 QR", showPhone),
     menuRow("save", "암호화된 파일로 내보내기", "", showBackup),
     menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))),
-    h("p", { className: "form message" }, place));
+    h("p", { className: "form message" }, `계정은 ${place}`));
 }
 
 function showBackup() {
@@ -308,8 +308,7 @@ async function showPhoneQr(links, at = 0) {
 
 try {
   const [found, tab] = await Promise.all([store.read(), currentSite()]);
-  ({ accounts } = found);
-  place = found.shared ? "계정은 맥의 키체인에 저장되고, 이 맥의 프로필끼리 함께 씀" : ["계정은 이 브라우저 프로필에만 저장됨", found.problem].filter(Boolean).join(". ");
+  ({ accounts, place } = found);
   site = tab;
   showList();
 } catch (error) {

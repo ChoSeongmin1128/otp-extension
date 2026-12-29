@@ -3,7 +3,8 @@ const { local } = chrome.storage;
 
 export class StoreError extends Error {}
 
-const onMac = navigator.platform.startsWith("Mac");
+// 프로필끼리 함께 쓰는 저장 프로그램이 있는 운영체제와, 그 프로그램이 저장하는 곳.
+const SHARED = { Mac: "맥의 키체인", Win: "윈도우 계정으로 암호화한 파일" }[navigator.platform.slice(0, 3)];
 // 확장 폴더가 바뀌어도 권한은 확장을 새로고침해야 늘어난다.
 export const needsReload = !chrome.runtime.sendNativeMessage;
 
@@ -12,39 +13,39 @@ const parse = (data) => (data ? JSON.parse(data) : []);
 async function ask(message) {
   if (needsReload) throw new Error("확장을 새로고침해야 함");
   const answer = await chrome.runtime.sendNativeMessage(HOST, message);
-  if (answer.error) throw new StoreError(`맥의 키체인에서 계정을 읽거나 저장하지 못함: ${answer.error}`);
+  if (answer.error) throw new StoreError(`${SHARED}에서 계정을 읽거나 저장하지 못함: ${answer.error}`);
   return answer;
 }
 
-// 맥의 저장 프로그램이 있으면 키체인을, 없으면(윈도우 등) 이 브라우저의 저장소를 쓴다.
-// 한 번 키체인으로 옮긴 뒤에는 돌아가지 않는다. 돌아가면 프로필마다 계정이 달라진다.
+// 저장 프로그램이 있으면 프로필끼리 함께 쓰는 곳을, 없으면 이 브라우저의 저장소를 쓴다.
+// 한 번 함께 쓰는 곳으로 옮긴 뒤에는 돌아가지 않는다. 돌아가면 프로필마다 계정이 달라진다.
 async function open() {
-  const { accounts = [], inKeychain = false } = await local.get(["accounts", "inKeychain"]);
+  const { accounts = [], moved = false } = await local.get(["accounts", "moved"]);
   let data;
   try {
     ({ data } = await ask({}));
-    if (!inKeychain) data = await moveToKeychain(data, accounts);
+    if (!moved) data = await moveToShared(data, accounts);
   } catch (error) {
-    const problem = error instanceof StoreError ? error.message : `맥의 저장 프로그램과 연결하지 못함: ${error.message}`;
-    if (inKeychain) throw new StoreError(problem);
-    return { accounts, save: saveInBrowser, shared: false, problem: onMac ? problem : "" };
+    const problem = error instanceof StoreError ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
+    if (moved) throw new StoreError(problem);
+    return { accounts, save: saveInBrowser, place: ["이 브라우저 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
   }
-  return { accounts: parse(data), save: (change) => changeInKeychain(data, change), shared: true };
+  return { accounts: parse(data), save: (change) => changeShared(data, change), place: `${SHARED}에 저장되고, 이 컴퓨터의 프로필끼리 함께 씀` };
 }
 
-async function moveToKeychain(data, accounts) {
+async function moveToShared(data, accounts) {
   if (accounts.length) {
-    await changeInKeychain(data, (all) => join(all, accounts).accounts);
+    await changeShared(data, (all) => join(all, accounts).accounts);
     ({ data } = await ask({}));
-    const moved = new Set(parse(data).map((one) => one.secret));
-    if (!accounts.every((one) => moved.has(one.secret))) throw new StoreError("키체인으로 옮긴 계정이 맞지 않음");
+    const stored = new Set(parse(data).map((one) => one.secret));
+    if (!accounts.every((one) => stored.has(one.secret))) throw new StoreError("옮긴 계정이 맞지 않음");
   }
-  await local.set({ inKeychain: true });
+  await local.set({ moved: true });
   await local.remove("accounts");
   return data;
 }
 
-async function changeInKeychain(previous, change) {
+async function changeShared(previous, change) {
   for (;;) {
     const next = JSON.stringify(change(parse(previous)));
     const { data, changed } = await ask({ previous, next });
@@ -65,8 +66,8 @@ async function saveInBrowser(change) {
 const inTurn = (work) => navigator.locks.request("accounts", work);
 
 export const read = () => inTurn(async () => {
-  const { accounts, shared, problem } = await open();
-  return { accounts, shared, problem };
+  const { accounts, place } = await open();
+  return { accounts, place };
 });
 
 export const update = (change) => inTurn(async () => parse(await (await open()).save(change)));

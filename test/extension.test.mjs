@@ -10,6 +10,8 @@ import { codeFor, phoneLinks, readQr, secondsLeft, toBase32 } from "../extension
 import { qrModules } from "../extension/qr-draw.js";
 import { launch, pause } from "./browser.mjs";
 
+// 크롬의 QR 읽기는 맥에만 있다. 윈도우에서는 계정을 바로 넣고 나머지를 시험한다.
+const qr = { skip: process.platform !== "darwin" };
 const folder = mkdtempSync(join(tmpdir(), "otp-extension-test-"));
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester@example.com", secret: toBase32(crypto.getRandomValues(new Uint8Array(20))), algorithm: "SHA-1", digits: 6, period: 30, hosts: [], ...more });
 const fromPhone = [make("GitHub"), make("Example", { name: "한글 이름", digits: 8 }), make("Other", { algorithm: "SHA-256" })];
@@ -46,7 +48,7 @@ function fakeCamera(text) {
 }
 
 before(async () => {
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", join(folder, "key.pem"), "-out", join(folder, "cert.pem")], { stdio: "ignore" });
+  execFileSync(process.env.OPENSSL || "openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", join(folder, "key.pem"), "-out", join(folder, "cert.pem")], { stdio: "ignore" });
   server = createServer({ key: readFileSync(join(folder, "key.pem")), cert: readFileSync(join(folder, "cert.pem")) }, (request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(request.url === "/qr" ? qrImage(phoneLinks([onPage])[0].link) : request.url === "/frame" ? `<iframe src="https://inner.test:${port}/inner"></iframe>` : pages[request.url] ?? "");
@@ -55,6 +57,9 @@ before(async () => {
   port = server.address().port;
   browser = await launch(["--host-resolver-rules=MAP *.test 127.0.0.1", "--ignore-certificate-errors", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${fakeCamera(phoneLinks(fromPhone)[0].link)}`]);
   ({ id } = await browser.send("Extensions.loadUnpacked", { path: fileURLToPath(new URL("../extension", import.meta.url)) }));
+  if (!qr.skip) return;
+  const page = await extensionPage("import.html");
+  await page.run(async (accounts) => { await (await import("./store.js")).add(accounts); }, [...fromPhone, onPage]);
 });
 
 after(async () => {
@@ -69,10 +74,14 @@ async function visit(path, host = "github.test") {
   await page.until(() => document.readyState === "complete" && location.protocol === "https:");
   const tab = (await browser.targets("tab")).find((one) => one.url === url);
   return { ...page, async popup() {
+    // 앞에서 연 확장 창이 아직 닫히는 중이면 그 창을 잡게 된다.
+    const popups = async () => (await browser.targets("page")).filter((one) => one.url.endsWith("/popup.html"));
+    for (const { targetId } of await popups()) await browser.send("Target.closeTarget", { targetId }).catch(() => {});
+    for (let left = 60; left > 0 && (await popups()).length; left--) await pause(50);
     await browser.send("Target.activateTarget", { targetId: page.targetId });
     await browser.send("Extensions.triggerAction", { id, targetId: tab.targetId });
     for (let left = 60; left > 0; left--) {
-      const target = (await browser.targets("page")).find((one) => one.url.endsWith("/popup.html"));
+      const [target] = await popups();
       if (target) {
         const popup = await browser.attach(target.targetId);
         await popup.until(() => document.body?.childElementCount > 1);
@@ -99,7 +108,7 @@ async function assertCode(shown, account) {
 }
 const plain = (list) => list.map(({ issuer, name, secret, algorithm, digits, period }) => ({ issuer, name, secret, algorithm, digits, period }));
 
-test("그린 QR을 크롬이 모든 크기에서 읽는다", async () => {
+test("그린 QR을 크롬이 모든 크기에서 읽는다", qr, async () => {
   const page = await extensionPage("import.html");
   const lengths = [1, 20, 60, 100, 150, 230, 231, 330, 450, 620, 800, 1000, 1250, 1500, 1800, 2100, 2500, 2953];
   const wrong = await page.run(async (sizes) => {
@@ -121,7 +130,7 @@ test("그린 QR을 크롬이 모든 크기에서 읽는다", async () => {
   assert.deepEqual(wrong, []);
 });
 
-test("카메라에 비춘 QR의 계정을 저장하고 카메라를 끈다", async () => {
+test("카메라에 비춘 QR의 계정을 저장하고 카메라를 끈다", qr, async () => {
   const page = await extensionPage("import.html#camera");
   await page.until(() => document.querySelector(".results").innerText.includes("3개 추가됨"));
   await page.until(() => document.querySelector("video").srcObject === null);
@@ -153,7 +162,7 @@ test("QR을 읽지 못하는 브라우저에서도 가져오기 화면이 열린
   await page.until(() => document.querySelector("#password input"));
 });
 
-test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", async () => {
+test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", qr, async () => {
   const page = await extensionPage("import.html");
   await page.run(async (svg) => {
     const image = new Image();
@@ -169,7 +178,7 @@ test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", a
   assert.equal((await stored()).length, 3);
 });
 
-test("페이지의 QR을 읽어 그 사이트에 연결한다", async () => {
+test("페이지의 QR을 읽어 그 사이트에 연결한다", qr, async () => {
   const page = await visit("/qr", "shop.test");
   const popup = await page.popup();
   await click(popup, "계정 추가");
@@ -332,7 +341,7 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
   assert.deepEqual(withoutId(await stored()), withoutId(before));
 });
 
-test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", async () => {
+test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", qr, async () => {
   const page = await visit("/none");
   const popup = await page.popup();
   await click(popup, "설정");
