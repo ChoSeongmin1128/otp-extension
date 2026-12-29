@@ -31,6 +31,8 @@ export async function readBackup(text, password) {
   try {
     file = JSON.parse(text);
     if (file.kind !== "otp-extension" || file.version !== 1) throw new Error();
+    // 푸는 데 드는 계산을 파일이 정하지 못하게, 이 판이 적는 값인지 먼저 본다.
+    if (file.iterations !== ITERATIONS || decode(file.salt).length !== 16 || decode(file.iv).length !== 12) throw new Error();
     sealed = decode(file.data);
   } catch {
     throw new BackupError("이 확장에서 내보낸 파일이 아님");

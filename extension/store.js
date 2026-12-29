@@ -33,9 +33,12 @@ async function open() {
     data = (await asked)();
     if (!shared) data = await moveToShared(data, accounts);
   } catch (error) {
-    const problem = error instanceof StoreError ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
+    const failed = error instanceof StoreError;
+    const problem = failed ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
     if (shared) throw new StoreError(problem);
-    return { accounts, save: saveInBrowser, place: ["이 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
+    // 프로그램이 있는데 실패했으면 보여 주기만 한다. 여기에 저장하면 키가 암호화되지 않고, 다음에 옮길 때 바꾼 것이 어긋난다.
+    const save = failed ? () => { throw new StoreError(problem); } : saveInBrowser;
+    return { accounts, save, place: ["이 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
   }
   return { accounts: parse(data), save: (change) => changeShared(data, change), place: `프로필끼리 함께 씀(${SHARED})` };
 }
@@ -44,8 +47,8 @@ async function moveToShared(data, accounts) {
   if (accounts.length) {
     await changeShared(data, (all) => join(all, accounts).accounts);
     ({ data } = await ask({}));
-    const stored = new Set(parse(data).map((one) => one.secret));
-    if (!accounts.every((one) => stored.has(one.secret))) throw new StoreError("옮긴 계정이 맞지 않음");
+    const stored = parse(data);
+    if (!accounts.every((one) => stored.some((other) => isSame(one, other)))) throw new StoreError("옮긴 계정이 맞지 않음");
   }
   // 항목만 지우면 크롬의 자료 파일에 키가 그대로 남는다. 모두 비우면 파일이 함께 지워진다.
   await local.clear();
@@ -79,15 +82,23 @@ export const read = () => inTurn(async () => {
 
 export const update = (change) => inTurn(async () => parse(await (await open()).save(change)));
 
+// 다른 화면이나 프로필에서 지운 계정이면 아무것도 바꾸지 않은 채 됐다고 하지 않는다.
+export const updateOne = (id, change) => update((all) => {
+  if (!all.some((one) => one.id === id)) throw new StoreError("그사이 바뀐 계정임. 확장을 다시 열어 확인함");
+  return all.flatMap((one) => (one.id === id ? change(one) : [one]));
+});
+
+// 앱마다 이름을 다르게 적으므로, 같은 코드가 나오면 같은 계정으로 본다.
+export const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);
+
 function join(all, added) {
   const accounts = all.map((one) => ({ ...one }));
   let count = 0;
   for (const one of added) {
-    // 앱마다 이름을 다르게 적으므로 키가 같으면 같은 계정으로 본다.
-    const same = accounts.find((other) => other.secret === one.secret);
+    const same = accounts.find((other) => isSame(one, other));
     if (same) same.hosts = [...new Set([...same.hosts, ...one.hosts])];
     else {
-      accounts.push({ ...one, id: crypto.randomUUID() });
+      accounts.push(accounts.some((other) => other.id === one.id) ? { ...one, id: crypto.randomUUID() } : { ...one });
       count += 1;
     }
   }

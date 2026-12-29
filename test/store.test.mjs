@@ -123,6 +123,31 @@ test("옮긴 뒤 브라우저의 자료 파일에 키가 남지 않는다", asyn
   assert.equal(left(), 0);
 });
 
+test("키가 같아도 코드가 다르게 나오는 계정은 합치지 않는다", async () => {
+  clear();
+  const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
+  const plain = make("같은 키", { hosts: ["a.test"] });
+  await one.add([plain]);
+  await two.add([{ ...plain, algorithm: "SHA-256", digits: 8, period: 60, hosts: ["b.test"] }]);
+  one.install();
+  two.install();
+  await one.read();
+  const { accounts } = await two.read();
+  assert.deepEqual(accounts.map(({ digits, period, hosts }) => [digits, period, hosts]), [[6, 30, ["a.test"]], [8, 60, ["b.test"]]]);
+});
+
+test("옮겨도 계정의 ID가 그대로라, 열려 있던 화면에서 지울 수 있다", async () => {
+  clear();
+  const one = await profile({ withProgram: false });
+  const account = make("지울 계정");
+  await one.add([account]);
+  one.install();
+  assert.equal((await one.read()).accounts[0].id, account.id);
+  const change = (id) => one.page.run(async (target) => (await import("./store.js")).updateOne(target, () => []).then((left) => left.length, (error) => error.message), id);
+  assert.equal(await change(account.id), 0);
+  assert.match(await change(account.id), /그사이 바뀐/);
+});
+
 test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그대로 쓴다", { skip: onWindows }, async () => {
   clear();
   const one = await profile({ withProgram: false });
@@ -133,6 +158,8 @@ test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그�
   const found = await one.read();
   assert.deepEqual(names(found), ["처음"]);
   assert.match(found.place, /이 프로필에만.*거절/);
+  assert.equal((await one.raw()).accounts.length, 1);
+  await assert.rejects(one.add([make("새 계정")]), /거절/);
   assert.equal((await one.raw()).accounts.length, 1);
 });
 

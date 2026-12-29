@@ -22,6 +22,8 @@ const pages = {
   "/named": `<input type=email value=a><label>인증번호 <input id=code></label>`,
   "/split": Array.from({ length: 6 }, () => `<input class=box maxlength=1>`).join(""),
   "/none": `<p>칸 없음</p>`,
+  "/grid": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input id=code autocomplete=one-time-code>`,
+  "/letters": `${Array.from({ length: 6 }, () => `<input class=box maxlength=1 value=x>`).join("")}<input name=q>`,
   "/inner": `<input id=code autocomplete=one-time-code>`,
   "/shadow": `<div id=host></div><script>host.attachShadow({mode:"open"}).innerHTML='<input id=code autocomplete=one-time-code>'</script>`,
 };
@@ -160,6 +162,21 @@ test("QR을 읽지 못하는 브라우저에서도 가져오기 화면이 열린
     document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
   });
   await page.until(() => document.querySelector("#password input"));
+  await page.run(() => { navigator.mediaDevices.getUserMedia = () => { throw new Error("켜면 안 됨"); }; document.querySelector("#start").click(); });
+  assert.match(await page.until(() => !document.querySelector("#problem").hidden && document.querySelector("#problem").innerText), /QR을 읽지 못함/);
+});
+
+test("암호화된 파일을 여러 개 넣으면 하나씩 묻는다", async () => {
+  const page = await extensionPage("import.html#file");
+  await page.run(async () => {
+    const { writeBackup } = await import("./backup.js");
+    const files = new DataTransfer();
+    for (const name of ["하나.json", "둘.json"]) files.items.add(new File([await writeBackup([], "made up test phrase")], name, { type: "application/json" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
+  });
+  await page.until(() => document.querySelector("#password").innerText.includes("하나.json"));
+  await page.run(() => [...document.querySelectorAll("#password button")].find((one) => one.textContent === "취소").click());
+  await page.until(() => document.querySelector("#password").innerText.includes("둘.json"));
 });
 
 test("캡처한 이미지를 다시 넣어도 두 번 저장하지 않는다", qr, async () => {
@@ -187,6 +204,16 @@ test("페이지의 QR을 읽어 그 사이트에 연결한다", qr, async () => 
   const saved = (await stored()).find((one) => one.issuer === "Shop");
   assert.equal(saved.secret, onPage.secret);
   assert.deepEqual(saved.hosts, [`shop.test:${port}`]);
+  await page.close();
+});
+
+test("이미 다른 곳에 연결된 계정의 QR은 확인 없이 연결하지 않는다", qr, async () => {
+  const page = await visit("/qr", "other.test");
+  const popup = await page.popup();
+  await click(popup, "계정 추가");
+  await click(popup, "이 페이지의 QR 읽기");
+  await popup.until(() => document.body.innerText.includes("에 연결되어 있음"));
+  assert.deepEqual((await stored()).find((one) => one.issuer === "Shop").hosts, [`shop.test:${port}`]);
   await page.close();
 });
 
@@ -227,6 +254,33 @@ for (const [path, read] of [
   const page = await visit(path);
   await click(await page.popup(), "채우기");
   await assertCode(await page.until(read), fromPhone[0]);
+  await page.close();
+});
+
+test("인증 코드 칸이 따로 있으면 한 글자 칸은 건드리지 않는다", async () => {
+  const boxes = () => [...document.querySelectorAll(".box")].map((one) => one.value).join("");
+  let page = await visit("/grid");
+  await click(await page.popup(), "채우기");
+  await assertCode(await page.until(() => document.querySelector("#code").value), fromPhone[0]);
+  assert.equal(await page.run(boxes), "xxxxxx");
+  await page.close();
+  page = await visit("/letters");
+  const popup = await page.popup();
+  await click(popup, "채우기");
+  await popup.until(() => document.body.innerText.includes("입력 칸을 찾지 못해 복사함"));
+  assert.equal(await page.run(boxes), "xxxxxx");
+  await page.close();
+});
+
+test("창을 연 뒤 다른 화면에서 연결을 끊으면 채우지 않는다", async () => {
+  const before = await stored();
+  const page = await visit("/one");
+  const popup = await page.popup();
+  await popup.run(async () => { const { accounts } = await chrome.storage.local.get(); await chrome.storage.local.set({ accounts: accounts.map((one) => ({ ...one, hosts: [] })) }); });
+  await click(popup, "채우기");
+  await popup.until(() => document.body.innerText.includes("그사이 연결이 바뀌어"));
+  assert.equal(await page.run(() => document.querySelector("#code").value), "");
+  await popup.run((accounts) => chrome.storage.local.set({ accounts }), before);
   await page.close();
 });
 
@@ -292,14 +346,15 @@ test("내보낸 파일은 비밀번호로만 열린다", async () => {
     const file = await writeBackup(accounts, "made up test phrase");
     const error = (work) => work.then(() => "열림", ({ message }) => message);
     const odd = await writeBackup([{ secret: "X" }], "made up test phrase");
-    return { odd: await error(readBackup(odd, "made up test phrase")), file, accounts, opened: await readBackup(file, "made up test phrase"), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
+    return { odd: await error(readBackup(odd, "made up test phrase")), file, accounts, opened: await readBackup(file, "made up test phrase"), wrong: await error(readBackup(file, "made up test phrasf")), broken: await error(readBackup("{}", "x")), weaker: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 1 }), "made up test phrase")), heavier: await error(readBackup(JSON.stringify({ ...JSON.parse(file), iterations: 4_000_000_000 }), "made up test phrase")), short: await error(writeBackup(accounts, "fourteen chars")) };
   });
   assert.deepEqual(plain(result.opened), plain(result.accounts));
   assert.deepEqual(result.opened.map((one) => one.hosts), result.accounts.map((one) => one.hosts));
   assert.match(result.odd, /깨져/);
   assert.equal(result.file.includes(secret), false);
   assert.match(result.wrong, /맞지 않거나/);
-  assert.match(result.weaker, /맞지 않거나/);
+  assert.match(result.weaker, /아님/);
+  assert.match(result.heavier, /아님/);
   assert.match(result.broken, /아님/);
   assert.match(result.short, /15자/);
 });
@@ -347,7 +402,7 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
   await click(popup, "설정");
   await click(popup, "암호화된 파일로 내보내기");
   await popup.run(() => { for (const input of document.querySelectorAll("input")) input.value = "made up test phrase"; document.querySelector("form").requestSubmit(); });
-  await popup.until(() => document.body.innerText.includes("파일을 내보냄"));
+  await popup.until(() => document.body.innerText.includes("다운로드를 시작함"));
   const saved = () => readdirSync(folder).find((name) => name.endsWith(".json"));
   for (let left = 60; !saved() && left > 0; left--) await pause(50);
   await page.close();

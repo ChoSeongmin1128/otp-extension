@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codeFor, fromBase32, QrError, phoneLinks, readLines, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
+import { checkAccount, codeFor, fromBase32, QrError, phoneLinks, readLines, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
 
 const setup = (query, label = "Example:tester") => `${"otpauth"}://totp/${encodeURIComponent(label)}?${query}`;
 const seed = (length) => toBase32(new TextEncoder().encode("1234567890".repeat(7).slice(0, length)));
@@ -24,6 +24,15 @@ test("사이트의 QR을 읽는다", () => {
   const { accounts: [one] } = readQr(setup("secret=jbsw y3dp-ehpk3pxp&issuer=Example&digits=8&period=60&algorithm=SHA256"));
   assert.deepEqual({ ...one, id: 0 }, { id: 0, issuer: "Example", name: "tester", secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA-256", digits: 8, period: 60, hosts: [] });
   assert.equal(readQr(setup("secret=JBSWY3DPEHPK3PXP", "이름만")).accounts[0].issuer, "이름만");
+});
+
+test("다르게 적은 같은 키는 하나로 맞추고, 이름은 그대로 옮긴다", () => {
+  const read = (secret) => readQr(setup(`secret=${secret}&issuer=A`)).accounts[0].secret;
+  assert.equal(read("JBSWY3DPEHPK3PXPA"), read("JBSWY3DPEHPK3PXP"));
+  const account = readQr(setup("secret=JBSWY3DPEHPK3PXP&issuer=A", "A:me")).accounts[0];
+  const [blank, other] = [{ ...account, name: "" }, { ...account, issuer: "B", secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }];
+  assert.deepEqual(phoneLinks([blank, other]).flatMap(({ link }) => readQr(link).accounts).map(({ issuer, name }) => [issuer, name]), [["A", ""], ["B", "me"]]);
+  assert.equal(checkAccount({ ...account, name: "A:team" }).name, "A:team");
 });
 
 test("잘못된 QR을 거절한다", () => {

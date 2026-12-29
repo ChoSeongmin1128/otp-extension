@@ -1,6 +1,6 @@
 import { readBackup } from "./backup.js";
 import { QrError, readLines, readQr } from "./otp.js";
-import { readCodes, readImage } from "./qr.js";
+import { CANNOT_READ, canRead, readCodes, readImage } from "./qr.js";
 import * as store from "./store.js";
 import { form, h, password } from "./ui.js";
 
@@ -52,13 +52,21 @@ async function scan() {
   try {
     for (const text of await readCodes(video)) finished = (await readText(text)) || finished;
   } catch (error) {
+    if (!(error instanceof QrError)) return cameraProblem(error.message);
     status.textContent = error.message;
   }
   if (finished) stopCamera();
   else video.requestVideoFrameCallback(scan);
 }
 
+function cameraProblem(text) {
+  stopCamera();
+  problem.textContent = text;
+  problem.hidden = false;
+}
+
 async function startCamera() {
+  if (!canRead) return cameraProblem(CANNOT_READ);
   at("#start").hidden = true;
   problem.hidden = true;
   camera.hidden = false;
@@ -68,21 +76,21 @@ async function startCamera() {
     await video.play();
     video.requestVideoFrameCallback(scan);
   } catch (error) {
-    stopCamera();
-    problem.textContent = CAMERA_PROBLEMS[error.name] ?? `카메라를 켤 수 없음(${error.name})`;
-    problem.hidden = false;
+    cameraProblem(CAMERA_PROBLEMS[error.name] ?? `카메라를 켤 수 없음(${error.name})`);
   }
 }
 
-function askPassword(file, text) {
+// 여러 파일이면 앞 파일을 가져오거나 취소한 뒤 다음 파일을 묻는다.
+const askPassword = (file, text) => new Promise((done) => {
+  const close = () => { body.remove(); done(); };
   const input = password("파일의 비밀번호", { autofocus: true });
-  const body = form([h("b", {}, file.name), input, h("button", { className: "main" }, "가져오기")], async () => {
+  const body = form([h("b", {}, file.name), input, h("button", { className: "main" }, "가져오기"), h("button", { className: "plain", type: "button", onclick: () => close() }, "취소")], async () => {
     await save(await readBackup(text, input.value));
-    body.remove();
+    close();
   });
   at("#password").replaceChildren(body);
   input.focus();
-}
+});
 
 async function readFile(file) {
   if (!file.type.startsWith("image/")) {

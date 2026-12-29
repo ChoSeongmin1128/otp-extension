@@ -83,7 +83,11 @@ function siteCard(account, isFirst) {
 }
 
 async function fillOrCopy(account, say) {
-  const filled = await fill(site, await codeFor(account)).catch(() => false);
+  // 연 뒤에 다른 화면에서 지우거나 연결을 끊었을 수 있어 다시 읽는다.
+  ({ accounts } = await store.read());
+  const current = accounts.find((one) => one.id === account.id && one.hosts.includes(site.host));
+  if (!current) return showList("그사이 연결이 바뀌어 채우지 않음");
+  const filled = await fill(site, await codeFor(current)).catch(() => false);
   if (filled) return window.close();
   await copy(account);
   say("입력 칸을 찾지 못해 복사함");
@@ -98,7 +102,7 @@ function nameMatches(account) {
 }
 
 async function link(account) {
-  accounts = await store.update((all) => all.map((one) => (one.id === account.id ? { ...one, hosts: [...new Set([...one.hosts, site.host])] } : one)));
+  accounts = await store.updateOne(account.id, (one) => [{ ...one, hosts: [...new Set([...one.hosts, site.host])] }]);
   return accounts.find((one) => one.id === account.id);
 }
 
@@ -202,11 +206,13 @@ async function readPage() {
     if (skipped.length) throw new QrError(`지원하지 않는 방식의 계정: ${skipped.join(", ")}`);
     const read = found.flatMap((one) => one.accounts);
     const added = read.length === 1 && site.host ? [{ ...read[0], hosts: [site.host] }] : read;
+    const known = added.length === 1 && accounts.find((one) => store.isSame(one, added[0]));
+    if (known?.hosts.length && !known.hosts.includes(site.host)) return showOtherSite(known);
     const result = await store.add(added);
     accounts = result.accounts;
     showList(result.count ? `${result.count}개 추가됨` : "이미 있는 계정임");
   } catch (error) {
-    show(titleBar("계정 추가"), h("p", { className: "form message bad", role: "alert" }, error instanceof QrError ? error.message : "이 페이지는 읽을 수 없음"), h("div", { className: "menu" }, addRows()));
+    show(titleBar("계정 추가"), h("p", { className: "form message bad", role: "alert" }, error instanceof QrError || error instanceof store.StoreError ? error.message : "이 페이지는 읽을 수 없음"), h("div", { className: "menu" }, addRows()));
   }
 }
 
@@ -226,10 +232,11 @@ function showBackup() {
     h("p", { className: "message" }, "이 파일을 가져올 때 같은 비밀번호가 필요함. 잊으면 파일을 열 수 없음."),
     h("button", { className: "main" }, "내보내기")], async () => {
     if (first.value !== again.value) throw new Error("두 비밀번호가 다름");
+    ({ accounts } = await store.read());
     const url = URL.createObjectURL(new Blob([await writeBackup(accounts, first.value)], { type: "application/json" }));
     h("a", { href: url, download: `인증 코드 ${new Date().toLocaleDateString("sv")}.json` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showList("파일을 내보냄");
+    showList("다운로드를 시작함. 저장된 파일을 확인함");
   }));
 }
 
@@ -244,7 +251,12 @@ function manageRow(account) {
 
   const save = async () => {
     const order = new Map([...row.parentElement.children].map(({ dataset }, index) => [dataset.id, index]));
-    accounts = await store.update((all) => all.toSorted((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || 0));
+    try {
+      accounts = await store.update((all) => all.toSorted((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || 0));
+    } catch (error) {
+      showManage();
+      throw error;
+    }
   };
   // 끌리는 줄을 옮기면 마우스와 초점을 놓치므로, 나머지 줄을 옮긴다.
   const moveTo = (target) => {
@@ -285,7 +297,7 @@ function manageRow(account) {
 
 function showAccount(account) {
   const save = async (change) => {
-    accounts = await store.update((all) => all.flatMap((one) => (one.id === account.id ? change(one) : [one])));
+    accounts = await store.updateOne(account.id, change);
     const left = accounts.find((one) => one.id === account.id);
     if (left) showAccount(left);
     else showManage();
@@ -301,7 +313,8 @@ function showAccount(account) {
 function showPhone() {
   const boxes = accounts.map((account) => [account, h("input", { type: "checkbox", checked: accounts.length === 1 })]);
   const body = form(h("button", { className: "main" }, "QR 보기"), async () => {
-    const chosen = boxes.filter(([, box]) => box.checked).map(([account]) => account);
+    ({ accounts } = await store.read());
+    const chosen = accounts.filter((account) => boxes.some(([one, box]) => box.checked && one.id === account.id));
     if (!chosen.length) throw new Error("옮길 계정을 고르지 않음");
     await showPhoneQr(phoneLinks(chosen));
   });
@@ -318,6 +331,12 @@ async function showPhoneQr(links, at = 0) {
     links.length > 1 && h("button", { className: "main", type: "button", autofocus: true, onclick: () => (at + 1 < links.length ? showPhoneQr(links, at + 1) : showList()) }, at + 1 < links.length ? `다음 QR(${at + 1}/${links.length})` : "완료")));
   document.body.classList.add("wide");
 }
+
+// 저장이나 복사가 실패하면 어느 화면에서든 까닭을 보인다.
+addEventListener("unhandledrejection", ({ reason }) => {
+  document.getElementById("failure")?.remove();
+  document.body.append(h("p", { id: "failure", className: "failure", role: "alert" }, reason.message));
+});
 
 try {
   const [found, tab] = await Promise.all([store.read(), currentSite()]);

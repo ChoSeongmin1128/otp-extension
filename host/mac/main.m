@@ -58,11 +58,13 @@ static OSStatus writeItem(NSString *data) {
   return SecItemAdd((__bridge CFDictionaryRef)added, NULL);
 }
 
-// 두 프로필이 함께 저장할 때 차례를 지키게, 이 프로그램 파일을 잠근다.
+// 두 프로필이 함께 저장할 때 차례를 지킨다. 프로그램 파일은 새로 넣을 때 바뀌므로 따로 둔 파일을 잠근다.
 static void waitForTurn(void) {
   char path[PATH_MAX];
-  uint32_t size = sizeof path;
-  int file = _NSGetExecutablePath(path, &size) == 0 ? open(path, O_RDONLY) : -1;
+  uint32_t size = sizeof path - 8;
+  if (_NSGetExecutablePath(path, &size) != 0) exit(1);
+  strcat(path, ".lock");
+  int file = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (file < 0 || flock(file, LOCK_EX) != 0) exit(1);
 }
 

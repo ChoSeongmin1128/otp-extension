@@ -8,7 +8,7 @@
 
 typedef struct { char *text; DWORD size; } Text;
 
-static wchar_t data_file[MAX_PATH], fresh_file[MAX_PATH];
+static wchar_t data_file[MAX_PATH], fresh_file[MAX_PATH], lock_file[MAX_PATH];
 
 static void *room(size_t size) {
   void *memory = calloc(1, size + 1);
@@ -146,10 +146,14 @@ int main(void) {
   wcscpy_s(name + 1, 16, L"accounts.dat");
   wcscpy_s(fresh_file, MAX_PATH, data_file);
   wcscat_s(fresh_file, MAX_PATH, L".new");
+  wcscpy_s(lock_file, MAX_PATH, data_file);
+  wcscat_s(lock_file, MAX_PATH, L".lock");
 
   // 두 프로필이 함께 저장할 때 차례를 지킨다. 프로그램이 끝나면 윈도우가 풀어 준다.
-  HANDLE turn = CreateMutexW(NULL, FALSE, L"Local\\otp-extension");
-  if (!turn || WaitForSingleObject(turn, INFINITE) == WAIT_FAILED) return fail(GetLastError());
+  // 이름 붙은 뮤텍스는 로그인 세션마다 따로라 파일을 잠근다.
+  OVERLAPPED whole = { 0 };
+  HANDLE turn = CreateFileW(lock_file, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
+  if (turn == INVALID_HANDLE_VALUE || !LockFileEx(turn, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &whole)) return fail(GetLastError());
   DWORD error = read_data(&current);
   if (error) return fail(error);
   if (!writing) return reply("data", current);

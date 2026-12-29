@@ -30,19 +30,22 @@ function putCode(code) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
+  const describes = (input) => [input.name, input.id, input.placeholder, input.ariaLabel, ...Array.from(input.labels ?? [], (label) => label.textContent)].join(" ");
+  const named = /otp|2fa|mfa|two.?factor|one.?time|verification.?code|auth\w*.?code|security.?code|인증.?(번호|코드)|보안.?코드/i;
+  const active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
+  const marked = (input) => input.autocomplete.includes("one-time-code");
+  const fits = inputs.filter((input) => input.maxLength < 0 || input.maxLength >= code.length);
+  const certain = fits.find(marked);
+
+  // 한 글자 칸은 인증 코드용이라고 볼 까닭이 있을 때만 나눠 채운다.
   const single = inputs.filter((input) => input.maxLength === 1);
-  if (single.length === code.length) {
+  const forCode = single.some((input) => marked(input) || input === active || named.test(describes(input))) || !fits.length;
+  if (!certain && single.length === code.length && forCode) {
     single.forEach((input, index) => put(input, code[index]));
     return single.every((input, index) => input.value === code[index]);
   }
 
-  const fits = inputs.filter((input) => input.maxLength < 0 || input.maxLength >= code.length);
-  const describes = (input) => [input.name, input.id, input.placeholder, input.ariaLabel, ...Array.from(input.labels ?? [], (label) => label.textContent)].join(" ");
-  const named = /otp|2fa|mfa|two.?factor|one.?time|verification.?code|auth\w*.?code|security.?code|인증.?(번호|코드)|보안.?코드/i;
-  const active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
-  const input = fits.find((one) => one.autocomplete.includes("one-time-code"))
-    ?? fits.find((one) => named.test(describes(one)))
-    ?? fits.find((one) => one === active && one.type !== "password");
+  const input = certain ?? fits.find((one) => named.test(describes(one))) ?? fits.find((one) => one === active && one.type !== "password");
   if (!input) return false;
   put(input, code);
   return input.value === code;

@@ -15,7 +15,7 @@ version="$(./stage.sh "$fresh")"
 
 mkdir -p "$extension" "$(dirname "$program")" "$ego" "$chrome"
 mv "$fresh/store" "$program"
-python3 registration.py "$fresh/extension/manifest.json" "$program" > "$ego/otp_extension.json"
+python3 "$fresh/Scripts/registration.py" "$fresh/extension/manifest.json" "$program" > "$ego/otp_extension.json"
 cp "$ego/otp_extension.json" "$chrome/otp_extension.json"
 rsync -a --delete "$fresh/extension/" "$extension/"
 echo "$version -> $extension"
