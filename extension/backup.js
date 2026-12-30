@@ -5,6 +5,11 @@ const ITERATIONS = 2_000_000;
 // NIST SP 800-63B-4가 비밀번호 하나로만 지킬 때 정한 최소 길이.
 export const MIN_PASSWORD = 15;
 
+// 손으로 옮겨 적을 수 있게 헷갈리는 0, 1, l, o를 뺐다. 32글자 가운데 16개라 80비트다.
+const LETTERS = "abcdefghijkmnpqrstuvwxyz23456789";
+
+export const randomPassword = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => LETTERS[byte % LETTERS.length]).join("").replace(/.{4}(?=.)/g, "$&-");
+
 export class BackupError extends Error {}
 
 const encode = (bytes) => btoa(Array.from(new Uint8Array(bytes), (byte) => String.fromCharCode(byte)).join(""));

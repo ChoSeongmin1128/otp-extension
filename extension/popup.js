@@ -1,4 +1,4 @@
-import { MIN_PASSWORD, writeBackup } from "./backup.js";
+import { MIN_PASSWORD, randomPassword, writeBackup } from "./backup.js";
 import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
 import * as store from "./store.js";
 import { form, h, icon, password } from "./ui.js";
@@ -155,7 +155,12 @@ function showSettings() {
 function showBackup() {
   const first = password(`비밀번호(${MIN_PASSWORD}자 이상)`, { minLength: MIN_PASSWORD, autofocus: true });
   const again = password("비밀번호 확인");
-  show(titleBar("암호화된 파일로 내보내기", showSettings), form([first, again,
+  const random = h("button", { className: "plain", type: "button", onclick: () => {
+    const box = randomBox([first, again]);
+    random.replaceWith(box);
+    box.querySelector(".plain").focus();
+  } }, "랜덤 비밀번호 생성");
+  show(titleBar("암호화된 파일로 내보내기", showSettings), form([first, again, random,
     h("p", { className: "message" }, "이 파일을 가져올 때 같은 비밀번호가 필요함. 잊으면 파일을 열 수 없음."),
     h("button", { className: "main" }, "내보내기")], async () => {
     if (first.value !== again.value) throw new Error("두 비밀번호가 다름");
@@ -165,6 +170,32 @@ function showBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showList("다운로드를 시작함. 저장된 파일을 확인함");
   }));
+}
+
+function randomBox(fields) {
+  const made = password("생성한 랜덤 비밀번호", { readOnly: true, required: false });
+  const see = iconButton("see", "비밀번호 보기", () => {
+    const hidden = made.type === "password";
+    made.type = hidden ? "text" : "password";
+    see.title = see.ariaLabel = hidden ? "비밀번호 가리기" : "비밀번호 보기";
+    see.replaceChildren(icon(hidden ? "hide" : "see"));
+  });
+  // 복사를 따로 두면, 복사하지 않고 내보내 파일을 열지 못하게 될 수 있다.
+  const apply = h("button", { className: "plain", type: "button", onclick: async () => {
+    const { value } = made;
+    await navigator.clipboard.writeText(value);
+    if (made.value !== value) return;
+    for (const field of fields) field.value = value;
+    apply.replaceChildren(icon("done"), "복사하고 적용함");
+  } });
+  const renew = () => {
+    // 보이는 것과 다른 비밀번호로 내보내지 않게, 적용한 이전 것은 비운다.
+    for (const field of fields) if (field.value === made.value) field.value = "";
+    made.value = randomPassword();
+    apply.replaceChildren(icon("copy"), "복사하고 적용");
+  };
+  renew();
+  return h("div", { className: "random" }, h("div", {}, made, see, iconButton("renew", "재생성", renew)), apply);
 }
 
 function showManage() {

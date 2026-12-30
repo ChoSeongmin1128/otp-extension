@@ -31,6 +31,11 @@ small { color: var(--soft); font-size: 12px; }
 .message.bad { color: var(--danger); }
 .failure { position: sticky; bottom: 0; padding: 10px 14px; background: var(--danger); color: var(--back); font-size: 13px; }
 .form { display: grid; gap: 10px; padding: 16px; }
+.random { display: grid; gap: 8px; padding: 8px; border-radius: 7px; background: var(--fill); }
+.random > div { display: flex; align-items: center; gap: 2px; }
+.random .field { flex: 1; min-width: 0; border-color: var(--line); }
+.random .icon { flex: none; }
+.random .icon:hover { background: var(--back); }
 
 html:has(> .popup) { overflow: hidden; }
 .popup { width: 320px; min-height: 180px; max-height: 560px; overflow-y: auto; }

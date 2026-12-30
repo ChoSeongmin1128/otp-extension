@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MIN_PASSWORD, randomPassword } from "../extension/backup.js";
 import { checkAccount, codeFor, fromBase32, QrError, phoneLinks, readLines, readQr, secondsLeft, toBase32 } from "../extension/otp.js";
 
 const setup = (query, label = "Example:tester") => `${"otpauth"}://totp/${encodeURIComponent(label)}?${query}`;
@@ -11,6 +12,16 @@ test("RFC 6238 부록 B의 값과 같다", async () => {
     const account = { secret: seed(length), algorithm, digits: 8, period: 30 };
     assert.deepEqual(await Promise.all([59, 1111111109, 20000000000].map((at) => codeFor(account, at * 1000))), codes);
   }
+});
+
+test("랜덤 비밀번호는 헷갈리는 글자 없이 32글자를 고르게 쓴다", () => {
+  const made = Array.from({ length: 4000 }, randomPassword);
+  assert.ok(made.every((one) => /^[a-km-np-z2-9]{4}(-[a-km-np-z2-9]{4}){3}$/.test(one) && one.length >= MIN_PASSWORD));
+  assert.equal(new Set(made).size, made.length);
+  const counts = Map.groupBy(made.join("").replaceAll("-", ""), (letter) => letter);
+  assert.equal(counts.size, 32);
+  // 글자마다 2,000번이 기댓값이고 표준편차는 44다.
+  for (const [letter, found] of counts) assert.ok(Math.abs(found.length - 2000) < 300, `${letter}: ${found.length}`);
 });
 
 test("base32는 되돌려도 같다", () => {
