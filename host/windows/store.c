@@ -81,12 +81,24 @@ static DWORD check_owner(ULONG package, void *entered, ULONG size) {
   return entered_user && current_user && EqualSid(entered_user, current_user) ? ERROR_SUCCESS : ERROR_LOGON_FAILURE;
 }
 
+// 암호가 없는 계정은 켠 사람이 누구나 로그인된 상태라 확인할 것이 없다. 윈도우는 앱이 넣은 빈 암호가 맞으면 ERROR_ACCOUNT_RESTRICTION으로 답한다.
+static BOOL has_no_password(void) {
+  wchar_t name[256], domain[256];
+  DWORD name_size = 256, domain_size = 256;
+  SID_NAME_USE kind;
+  HANDLE token = NULL;
+  PSID user = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) ? user_of(token) : NULL;
+  if (!user || !LookupAccountSidW(NULL, user, name, &name_size, domain, &domain_size, &kind)) return FALSE;
+  return LogonUserW(name, domain, L"", LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &token) || GetLastError() == ERROR_ACCOUNT_RESTRICTION;
+}
+
 // 확장에 잠금이 없어, 키가 나가는 QR과 파일에서만 윈도우가 로그인 암호나 PIN을 받는다.
 static DWORD confirm(Text reason) {
 #ifdef TEST
-  (void)reason, (void)check_owner;
+  (void)reason, (void)check_owner, (void)has_no_password;
   return ERROR_NOT_SUPPORTED;
 #else
+  if (has_no_password()) return ERROR_SUCCESS;
   wchar_t text[256];
   if (!MultiByteToWideChar(CP_UTF8, 0, reason.text, -1, text, 256)) return GetLastError();
   // 확장 창의 것으로 띄워야 끝난 뒤 확장 창으로 돌아간다. 브라우저 창으로 돌아가면 확장 창이 닫힌다.
