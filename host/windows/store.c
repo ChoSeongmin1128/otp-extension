@@ -2,6 +2,8 @@
 // 브라우저가 부를 때만 켜지고 한 번 답하면 끝난다.
 #include <windows.h>
 #include <dpapi.h>
+#include <ntsecapi.h>
+#include <wincred.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -54,6 +56,57 @@ static DWORD write_data(Text data) {
   return MoveFileExW(fresh_file, data_file, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? ERROR_SUCCESS : GetLastError();
 }
 
+static PSID user_of(HANDLE token) {
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, NULL, 0, &size);
+  TOKEN_USER *user = room(size);
+  return GetTokenInformation(token, TokenUser, user, size, &size) ? user->User.Sid : NULL;
+}
+
+// 확인 창에서 다른 계정도 고를 수 있어, 지금 쓰는 계정의 것인지까지 본다.
+static DWORD check_owner(ULONG package, void *entered, ULONG size) {
+  LSA_STRING name = { 5, 6, "store" };
+  TOKEN_SOURCE source = { "store", { 0 } };
+  HANDLE lsa = NULL, entered_token = NULL, current_token = NULL;
+  void *profile = NULL;
+  ULONG profile_size = 0;
+  LUID logon;
+  QUOTA_LIMITS limits;
+  NTSTATUS detail;
+  if (!AllocateLocallyUniqueId(&source.SourceIdentifier) || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &current_token)) return GetLastError();
+  NTSTATUS status = LsaConnectUntrusted(&lsa);
+  if (!status) status = LsaLogonUser(lsa, &name, Interactive, package, entered, size, NULL, &source, &profile, &profile_size, &logon, &entered_token, &limits, &detail);
+  if (status) return LsaNtStatusToWinError(status);
+  PSID entered_user = user_of(entered_token), current_user = user_of(current_token);
+  return entered_user && current_user && EqualSid(entered_user, current_user) ? ERROR_SUCCESS : ERROR_LOGON_FAILURE;
+}
+
+// 확장에 잠금이 없어, 키가 나가는 QR과 파일에서만 윈도우가 로그인 암호나 PIN을 받는다.
+static DWORD confirm(Text reason) {
+#ifdef TEST
+  (void)reason, (void)check_owner;
+  return ERROR_NOT_SUPPORTED;
+#else
+  wchar_t text[256];
+  if (!MultiByteToWideChar(CP_UTF8, 0, reason.text, -1, text, 256)) return GetLastError();
+  // 확장 창의 것으로 띄워야 끝난 뒤 확장 창으로 돌아간다. 브라우저 창으로 돌아가면 확장 창이 닫힌다.
+  const wchar_t *parent = wcsstr(GetCommandLineW(), L"--parent-window=");
+  HWND window = parent ? (HWND)(UINT_PTR)_wcstoui64(parent + 16, NULL, 10) : NULL;
+  CREDUI_INFOW info = { sizeof info, IsWindow(window) ? window : NULL, text, L"인증 코드 확장", NULL };
+  DWORD error = ERROR_SUCCESS;
+  for (int tries = 0; tries < 3; tries++) {
+    ULONG package = 0, size = 0;
+    void *entered = NULL;
+    DWORD shown = CredUIPromptForWindowsCredentialsW(&info, error, &package, NULL, 0, &entered, &size, NULL, CREDUIWIN_ENUMERATE_CURRENT_USER);
+    if (shown) return shown;
+    error = check_owner(package, entered, size);
+    SecureZeroMemory(entered, size);
+    if (!error) break;
+  }
+  return error;
+#endif
+}
+
 static unsigned hex4(const char *at) {
   char digits[5] = { at[0], at[1], at[2], at[3], 0 };
   return strtoul(digits, NULL, 16);
@@ -92,7 +145,7 @@ static const char *unquote(const char *at, const char *end, Text *value) {
 }
 
 // 받는 글은 {"이름":"값", ...}뿐이다.
-static BOOL parse(const char *at, const char *end, Text *previous, Text *next, BOOL *writing) {
+static BOOL parse(const char *at, const char *end, Text *reason, Text *previous, Text *next, BOOL *writing) {
   if (at >= end || *at++ != '{') return FALSE;
   while (at < end && *at != '}') {
     Text name, value;
@@ -101,6 +154,7 @@ static BOOL parse(const char *at, const char *end, Text *previous, Text *next, B
     if (!at || at >= end || *at++ != ':') return FALSE;
     at = unquote(at, end, &value);
     if (!at) return FALSE;
+    if (!strcmp(name.text, "confirm")) *reason = value;
     if (!strcmp(name.text, "previous")) *previous = value;
     if (!strcmp(name.text, "next")) { *next = value; *writing = TRUE; }
   }
@@ -136,9 +190,14 @@ int main(void) {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   if (!transfer(input, (char *)&size, 4, FALSE)) return 1;
   char *message = room(size);
-  Text previous = { "", 0 }, next = { "", 0 }, current;
+  Text reason = { "", 0 }, previous = { "", 0 }, next = { "", 0 }, current;
   BOOL writing = FALSE;
-  if (!transfer(input, message, size, FALSE) || !parse(message, message + size, &previous, &next, &writing)) return 1;
+  if (!transfer(input, message, size, FALSE) || !parse(message, message + size, &reason, &previous, &next, &writing)) return 1;
+  if (reason.size) {
+    DWORD problem = confirm(reason);
+    if (problem && problem != ERROR_CANCELLED) return fail(problem);
+    return reply("confirmed", problem ? (Text){ "", 0 } : (Text){ "1", 1 });
+  }
 
   DWORD length = GetModuleFileNameW(NULL, data_file, MAX_PATH);
   wchar_t *name = wcsrchr(data_file, L'\\');

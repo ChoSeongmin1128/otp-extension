@@ -164,9 +164,11 @@ function showBackup() {
   show(titleBar("암호화된 파일로 내보내기", showSettings), form([first, again, random,
     h("p", { className: "message" }, "이 파일을 가져올 때 같은 비밀번호가 필요함. 잊으면 파일을 열 수 없음."),
     h("button", { className: "main" }, "내보내기")], async () => {
-    if (first.value !== again.value) throw new Error("두 비밀번호가 다름");
+    const { value } = first;
+    if (value !== again.value) throw new Error("두 비밀번호가 다름");
+    await store.confirmOwner("인증 코드 확장의 모든 계정을 파일로 내보내기");
     ({ accounts } = await store.read());
-    const url = URL.createObjectURL(new Blob([await writeBackup(accounts, first.value)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([await writeBackup(accounts, value)], { type: "application/json" }));
     h("a", { href: url, download: `인증 코드 ${new Date().toLocaleDateString("sv")}.json` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showList("다운로드를 시작함. 저장된 파일을 확인함");
@@ -268,9 +270,12 @@ function showAccount(account) {
 function showPhone() {
   const boxes = accounts.map((account) => [account, h("input", { type: "checkbox", checked: accounts.length === 1 })]);
   const body = form(h("button", { className: "main" }, "QR 보기"), async () => {
+    const ids = boxes.filter(([, box]) => box.checked).map(([account]) => account.id);
+    if (!ids.length) throw new Error("옮길 계정을 고르지 않음");
+    await store.confirmOwner("인증 코드 확장의 계정을 QR로 내보내기");
     ({ accounts } = await store.read());
-    const chosen = accounts.filter((account) => boxes.some(([one, box]) => box.checked && one.id === account.id));
-    if (!chosen.length) throw new Error("옮길 계정을 고르지 않음");
+    const chosen = accounts.filter(({ id }) => ids.includes(id));
+    if (!chosen.length) throw new Error("그사이 삭제된 계정임");
     await showPhoneQr(phoneLinks(chosen));
   });
   show(titleBar("폰으로 옮기기", showSettings), ...(accounts.length ? [boxes.map(([account, box]) => h("label", { className: "row" }, box, label(account))), body] : [h("p", { className: "empty" }, "저장한 계정이 없음")]));

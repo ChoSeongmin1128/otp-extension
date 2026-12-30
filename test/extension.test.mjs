@@ -99,6 +99,18 @@ async function assertCode(shown, account) {
   const codes = await Promise.all([0, 30000].map((ago) => codeFor(account, Date.now() - ago)));
   assert.ok(codes.some((code) => shown.replace(/\s/g, "").includes(code)), `${shown} / ${codes}`);
 }
+// 운영체제의 확인 창은 시험에서 띄우지 않고 저장 프로그램의 답을 바꾼다.
+const answerConfirm = (popup, answer) => popup.run((given) => { chrome.runtime.sendNativeMessage = async (_, { confirm }) => { if (!confirm) throw new Error("없음"); return given; }; }, answer);
+// 저장 프로그램이 없을 때, 취소했을 때, 오류가 났을 때, 이 물음을 모르는 이전 프로그램일 때.
+async function assertRefused(popup, label) {
+  for (const answer of [null, { confirmed: false }, { error: "거절" }, { data: "[]" }]) {
+    if (answer) await answerConfirm(popup, answer);
+    await click(popup, label);
+    await popup.until(() => !document.querySelector("button.main").disabled);
+    assert.match(await popup.run(() => document.querySelector("form [role=alert]").innerText), /본인 확인을 하지 못해 내보내지 않음/, JSON.stringify(answer));
+  }
+  await answerConfirm(popup, { confirmed: true });
+}
 const plain = (list) => list.map(({ issuer, name, secret, algorithm, digits, period }) => ({ issuer, name, secret, algorithm, digits, period }));
 
 test("그린 QR을 크롬이 모든 크기에서 읽는다", qr, async () => {
@@ -330,9 +342,11 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
   assert.deepEqual([renewed.fields, renewed.type], [["", ""], "password"]);
   await click(popup, "복사하고 적용");
   assert.deepEqual((await look()).copied, [made.made, renewed.made]);
+  const saved = () => readdirSync(folder).find((name) => name.endsWith(".json"));
+  await assertRefused(popup, "내보내기");
+  assert.equal(saved(), undefined);
   await click(popup, "내보내기");
   await popup.until(() => document.body.innerText.includes("다운로드를 시작함"));
-  const saved = () => readdirSync(folder).find((name) => name.endsWith(".json"));
   for (let left = 60; !saved() && left > 0; left--) await pause(50);
   await page.close();
 
@@ -358,6 +372,8 @@ test("폰으로 옮기는 QR을 다시 읽으면 같은 계정이다", qr, async
   await click(popup, "설정");
   await click(popup, "폰으로 옮기기");
   await popup.run(() => document.querySelectorAll("input[type=checkbox]").forEach((box) => box.click()));
+  await assertRefused(popup, "QR 보기");
+  assert.equal(await popup.run(() => document.querySelector("canvas")), null);
   await click(popup, "QR 보기");
   await popup.until(() => document.querySelector("canvas"));
   const read = await popup.run(async () => {

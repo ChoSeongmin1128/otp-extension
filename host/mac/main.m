@@ -1,6 +1,7 @@
 // 브라우저 프로필끼리 계정을 함께 쓰게, 맥의 키체인에 항목 하나를 두고 읽고 쓴다.
 // 브라우저가 부를 때만 켜지고 한 번 답하면 끝난다.
 #import <Foundation/Foundation.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
@@ -91,8 +92,25 @@ static NSDictionary *failure(OSStatus status) {
   return @{@"error" : [NSString stringWithFormat:@"%@ (%d)", reason ?: @"", (int)status]};
 }
 
+// 확장에 잠금이 없어, 키가 나가는 QR과 파일에서만 맥이 로그인 암호나 지문을 받는다.
+static NSDictionary *confirm(NSString *reason) {
+  LAContext *context = [LAContext new];
+#ifdef TEST_KEYCHAIN
+  context.interactionNotAllowed = YES;
+#endif
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  __block NSDictionary *result = nil;
+  [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:reason reply:^(BOOL confirmed, NSError *error) {
+    result = confirmed || error.code == LAErrorUserCancel ? @{@"confirmed" : @(confirmed)} : @{@"error" : error.localizedDescription ?: @""};
+    dispatch_semaphore_signal(done);
+  }];
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  return result;
+}
+
 static NSDictionary *answer(NSDictionary *message) {
   if (!calledByBrowser()) return @{@"error" : @"허용하지 않은 프로그램이 부름"};
+  if (message[@"confirm"]) return confirm(message[@"confirm"]);
   NSString *next = message[@"next"];
   if (next) waitForTurn();
   NSString *current = nil;

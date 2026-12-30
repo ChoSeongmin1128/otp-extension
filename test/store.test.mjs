@@ -34,7 +34,7 @@ const registry = "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\otp_exte
 const windows = {
   program: join(folder, "store.exe"),
   build() {
-    execFileSync("cmd", ["/c", host("windows/build.cmd"), this.program]);
+    execFileSync("cmd", ["/c", host("windows/build.cmd"), this.program, "test"]);
   },
   register(browser, id, path) {
     const file = join(folder, "otp_extension.json");
@@ -206,6 +206,14 @@ test("옮긴 뒤 프로그램이 없어지면 빈 목록 대신 까닭을 보인
   assert.deepEqual(names(await one.read()), ["처음"]);
 });
 
+// 시험용 저장 프로그램은 확인 창을 띄우지 못하게 만들어, 확인받지 못한 경우가 된다.
+test("운영체제가 확인해 주지 않으면 내보내지 않는다", async () => {
+  const one = await profile();
+  const refused = await one.page.run(async () => (await import("./store.js")).confirmOwner("시험").then(() => "확인됨", (error) => error.message));
+  assert.match(refused, /본인 확인을 하지 못해 내보내지 않음: ./);
+  assert.doesNotMatch(refused, /허용하지 않은|연결|host/);
+});
+
 test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: onWindows }, async () => {
   clear();
   const one = await profile();
@@ -215,7 +223,7 @@ test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: o
   head.writeUInt32LE(message.length);
   assert.match(execFileSync(program, { input: Buffer.concat([head, message]) }).subarray(4).toString(), /허용하지 않은/);
   const other = join(folder, "other");
-  execFileSync("sh", ["-c", `sed 's/calledByBrowser())/calledByBrowser() \\&\\& 0)/' '${host("mac/main.m")}' > '${folder}/other.m' && xcrun clang -fobjc-arc '-DTEST_KEYCHAIN="${keychain}"' -framework Foundation -framework Security '${folder}/other.m' -o '${other}'`]);
+  execFileSync("sh", ["-c", `sed 's/calledByBrowser())/calledByBrowser() \\&\\& 0)/' '${host("mac/main.m")}' > '${folder}/other.m' && xcrun clang -fobjc-arc '-DTEST_KEYCHAIN="${keychain}"' -framework Foundation -framework Security -framework LocalAuthentication '${folder}/other.m' -o '${other}'`]);
   const stolen = execFileSync(other, { input: Buffer.concat([head, message]) }).subarray(4).toString();
   assert.match(stolen, /error/);
   assert.equal(stolen.includes(make("처음").secret), false);

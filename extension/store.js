@@ -12,9 +12,13 @@ export const needsReload = !chrome.runtime.sendNativeMessage;
 
 const parse = (data) => (data ? JSON.parse(data) : []);
 
-async function ask(message) {
+async function send(message) {
   if (needsReload) throw new Error("확장을 새로고침해야 함");
-  const answer = await chrome.runtime.sendNativeMessage(HOST, message);
+  return chrome.runtime.sendNativeMessage(HOST, message);
+}
+
+async function ask(message) {
+  const answer = await send(message);
   if (answer.error) throw new StoreError(`${SHARED}에서 계정을 읽거나 저장하지 못함: ${answer.error}`);
   return answer;
 }
@@ -84,6 +88,12 @@ export const remove = (id) => update((all) => {
   if (!all.some((one) => one.id === id)) throw new StoreError("그사이 바뀐 계정임. 확장을 다시 열어 확인함");
   return all.filter((one) => one.id !== id);
 });
+
+// 확인받았다는 답이 있을 때만 넘어간다. 이 물음을 모르는 이전 저장 프로그램은 오류 없이 계정을 답한다.
+export async function confirmOwner(reason) {
+  const { confirmed, error } = await send({ confirm: reason }).catch(({ message }) => ({ error: message }));
+  if (!confirmed) throw new StoreError(`본인 확인을 하지 못해 내보내지 않음${error ? `: ${error}` : ""}`);
+}
 
 // 앱마다 이름을 다르게 적으므로, 같은 코드가 나오면 같은 계정으로 본다.
 const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);
