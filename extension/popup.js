@@ -1,5 +1,6 @@
 import { MIN_PASSWORD, randomPassword, writeBackup } from "./backup.js";
 import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
+import { canRead, readImage } from "./qr.js";
 import * as store from "./store.js";
 import { form, h, icon, password } from "./ui.js";
 
@@ -23,7 +24,7 @@ function tick() {
 }
 
 const iconButton = (name, label, onclick) => h("button", { className: "icon", type: "button", title: label, ariaLabel: label, onclick }, icon(name));
-const titleBar = (title, back = showList) => h("header", { className: "bar" }, iconButton("back", "뒤로", back), h("h1", {}, title));
+const titleBar = (title, back = showList) => h("header", { className: "bar" }, iconButton("back", "뒤로", () => back()), h("h1", {}, title));
 const menuRow = (name, title, note, onclick) => h("button", { className: "row", type: "button", onclick }, icon(name), h("div", {}, h("b", {}, title), note && h("small", {}, note)));
 const label = (account) => h("div", {}, h("b", {}, account.issuer), h("small", {}, account.name));
 const spaced = (code) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
@@ -105,10 +106,11 @@ function showList(note = "") {
 }
 
 const openTab = (path) => { chrome.tabs.create({ url: path }); window.close(); };
-const addRows = () => [
+const fileRow = (note) => menuRow("open", "파일에서 가져오기", note, () => openTab("import.html#file"));
+const addRows = () => (canRead ? [
   menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", readPage),
   menuRow("camera", "Google Authenticator에서 가져오기", "폰에서 내보낸 QR", () => openTab("import.html#camera")),
-];
+] : [fileRow("맥에서 내보낸 파일")]);
 
 function showAdd() {
   show(titleBar("계정 추가"), h("div", { className: "menu" }, addRows()));
@@ -130,7 +132,6 @@ function showFound(found) {
 
 async function readPage() {
   try {
-    const { readImage } = await import("./qr.js");
     const found = (await readImage(await chrome.tabs.captureVisibleTab({ format: "png" }))).map(readQr);
     if (!found.length) throw new QrError("QR을 찾지 못함. QR이 화면에 모두 보이게 한 뒤 다시 누름");
     const skipped = found.flatMap((one) => one.skipped);
@@ -148,7 +149,7 @@ function showSettings() {
     menuRow("list", "계정 관리", "", showManage),
     menuRow("phone", "폰으로 옮기기", "Google Authenticator로 읽는 QR", showPhone),
     menuRow("save", "암호화된 파일로 내보내기", "", showBackup),
-    menuRow("open", "파일에서 가져오기", "", () => openTab("import.html#file"))),
+    fileRow("")),
     h("p", { className: "form message" }, place));
 }
 

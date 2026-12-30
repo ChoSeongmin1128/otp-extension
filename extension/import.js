@@ -1,6 +1,6 @@
 import { readBackup } from "./backup.js";
 import { QrError, readLines, readQr } from "./otp.js";
-import { CANNOT_READ, canRead, readCodes, readImage } from "./qr.js";
+import { canRead, readCodes, readImage } from "./qr.js";
 import * as store from "./store.js";
 import { form, h, password } from "./ui.js";
 
@@ -66,7 +66,6 @@ function cameraProblem(text) {
 }
 
 async function startCamera() {
-  if (!canRead) return cameraProblem(CANNOT_READ);
   at("#start").hidden = true;
   problem.hidden = true;
   camera.hidden = false;
@@ -126,5 +125,6 @@ addEventListener("dragleave", () => drop.classList.remove("over"));
 addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("over"); readFiles([...event.dataTransfer.files]); });
 at("#start").addEventListener("click", startCamera);
 
-if (location.hash === "#camera") startCamera();
+if (!canRead) at(".drop span").textContent = "맥에서 내보낸 파일을 끌어다 놓거나, 붙여넣음";
+else if (location.hash === "#camera") startCamera();
 else at("#start").hidden = false;

@@ -141,20 +141,23 @@ test("카메라가 없으면 까닭을 한 번만 알리고 다시 누를 수 �
   assert.equal((await shown()).split("덮개").length, 2);
 });
 
-test("QR을 읽지 못하는 브라우저에서도 가져오기 화면이 열린다", async () => {
+test("QR을 읽지 못하는 브라우저에서는 파일에서 가져오기만 보인다", async () => {
   const page = await browser.open("about:blank");
   await page.send("Page.enable");
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete globalThis.BarcodeDetector" });
-  await page.send("Page.navigate", { url: `chrome-extension://${id}/import.html#file` });
-  await page.until(() => !document.querySelector("#start").hidden);
+  await page.send("Page.navigate", { url: `chrome-extension://${id}/popup.html` });
+  await page.until(() => document.querySelector(".bar .icon"));
+  await click(page, "계정 추가");
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".menu b")].map((one) => one.innerText)), ["파일에서 가져오기"]);
+  await page.send("Page.navigate", { url: `chrome-extension://${id}/import.html#camera` });
+  await page.until(() => document.querySelector(".drop").innerText.includes("맥에서 내보낸 파일"));
+  assert.deepEqual(await page.run(() => ["#start", "#camera"].map((one) => document.querySelector(one).hidden)), [true, true]);
   await page.run(() => {
     const files = new DataTransfer();
     files.items.add(new File(["{}"], "backup.json", { type: "application/json" }));
     document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
   });
   await page.until(() => document.querySelector("#password input"));
-  await page.run(() => { navigator.mediaDevices.getUserMedia = () => { throw new Error("켜면 안 됨"); }; document.querySelector("#start").click(); });
-  assert.match(await page.until(() => !document.querySelector("#problem").hidden && document.querySelector("#problem").innerText), /QR을 읽지 못함/);
 });
 
 test("암호화된 파일을 여러 개 넣으면 하나씩 묻는다", async () => {
@@ -226,6 +229,18 @@ test("이름만 보이고, 누르거나 검색해 Enter를 누르면 코드를 �
   await assertCode(await popup.until(() => window.copied[1]), fromPhone[0]);
   assert.equal(await popup.run(() => window.copied.length), 2);
   await page.close();
+});
+
+test("뒤로 가면 알림 없는 첫 화면이 보인다", async () => {
+  const popup = await extensionPage("popup.html");
+  await popup.until(() => document.querySelector("input[type=search]"));
+  const first = await text(popup);
+  for (const name of ["계정 추가", "설정"]) {
+    await click(popup, name);
+    await click(popup, "뒤로");
+    assert.equal(await popup.run(() => document.querySelector(".notice")?.innerText ?? ""), "", name);
+  }
+  assert.equal((await text(popup)).replace(/\d+/, ""), first.replace(/\d+/, ""));
 });
 
 test("내보낸 파일은 비밀번호로만 열린다", async () => {
