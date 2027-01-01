@@ -2,10 +2,12 @@ import { MIN_PASSWORD, randomPassword, writeBackup } from "./backup.js";
 import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
 import { canRead, readImage } from "./qr.js";
 import * as store from "./store.js";
-import { form, h, icon, password } from "./ui.js";
+import { form, h, icon, password, vaultForm, vaultTitle } from "./ui.js";
 
 let accounts = [];
 let place = "";
+let browserOnly = false;
+let setup = false;
 let ticks = [];
 let timer = 0;
 
@@ -98,17 +100,32 @@ function showList(note = "") {
   show(
     h("header", { className: "bar" }, h("label", { className: "search" }, icon("search"), search), accounts.length > 0 && clock(),
       iconButton("add", "계정 추가", showAdd), iconButton("settings", "설정", showSettings)),
-    ...(store.needsReload ? [h("div", { className: "notice" }, h("span", {}, "새로고침하면 프로필끼리 계정을 함께 씀"), h("button", { className: "plain", type: "button", onclick: () => chrome.runtime.reload() }, "새로고침"))] : []),
+    store.needsReload && reloadNotice(),
     ...(note ? [h("p", { className: "notice", role: "status" }, note)] : []),
     ...rows.map(([, row]) => row), none,
     ...(accounts.length ? [] : [h("p", { className: "empty" }, "저장한 계정이 없음"), h("div", { className: "menu" }, addRows())]),
   );
 }
 
+const reloadNotice = () => h("div", { className: "notice" }, h("span", {}, "새로고침하면 프로필끼리 계정을 함께 씀"), h("button", { className: "plain", type: "button", onclick: () => chrome.runtime.reload() }, "새로고침"));
+
+async function loadAccounts() {
+  ({ accounts, place, browserOnly, setup } = await store.read());
+}
+
+function showVault(create, after = showList, back) {
+  const heading = back ? titleBar(vaultTitle(create), back) : h("header", { className: "bar" }, h("h1", {}, vaultTitle(create)));
+  show(heading, vaultForm(create, async (value) => {
+    await store.unlock(value, create);
+    await loadAccounts();
+    await after();
+  }), store.needsReload && reloadNotice());
+}
+
 const openTab = (path) => { chrome.tabs.create({ url: path }); window.close(); };
 const fileRow = (note) => menuRow("open", "파일에서 가져오기", note, () => openTab("import.html#file"));
 const addRows = () => (canRead ? [
-  menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", readPage),
+  menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", () => setup ? showVault(true, readPage, showAdd) : readPage()),
   menuRow("camera", "Google Authenticator에서 가져오기", "폰에서 내보낸 QR", () => openTab("import.html#camera")),
 ] : [fileRow("맥에서 내보낸 파일")]);
 
@@ -156,6 +173,7 @@ function showSettings() {
 function showBackup() {
   const first = password(`비밀번호(${MIN_PASSWORD}자 이상)`, { minLength: MIN_PASSWORD, autofocus: true });
   const again = password("비밀번호 확인");
+  const owner = browserOnly && password("보관함 비밀번호");
   const random = h("button", { className: "plain", type: "button", onclick: () => {
     const box = randomBox([first, again]);
     random.replaceWith(box);
@@ -163,14 +181,14 @@ function showBackup() {
   } }, "랜덤 비밀번호 생성");
   show(titleBar("암호화된 파일로 내보내기", showSettings), form([first, again, random,
     h("p", { className: "message" }, "이 파일을 가져올 때 같은 비밀번호가 필요함. 잊으면 파일을 열 수 없음."),
-    h("button", { className: "main" }, "내보내기")], async () => {
+    owner, h("button", { className: "main" }, "내보내기")], async () => {
     const { value } = first;
     if (value !== again.value) throw new Error("두 비밀번호가 다름");
-    await store.confirmOwner("Codetap에서 모든 계정을 파일로 내보내기");
-    ({ accounts } = await store.read());
-    const url = URL.createObjectURL(new Blob([await writeBackup(accounts, value)], { type: "application/json" }));
+    const confirmed = await store.confirmOwner("Codetap에서 모든 계정을 파일로 내보내기", owner?.value);
+    const url = URL.createObjectURL(new Blob([await writeBackup(confirmed, value)], { type: "application/json" }));
     h("a", { href: url, download: `Codetap ${new Date().toLocaleDateString("sv")}.json` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    accounts = confirmed;
     showList("다운로드를 시작함. 저장된 파일을 확인함");
   }));
 }
@@ -269,11 +287,11 @@ function showAccount(account) {
 
 function showPhone() {
   const boxes = accounts.map((account) => [account, h("input", { type: "checkbox", checked: accounts.length === 1 })]);
-  const body = form(h("button", { className: "main" }, "QR 보기"), async () => {
+  const owner = browserOnly && password("보관함 비밀번호");
+  const body = form([owner, h("button", { className: "main" }, "QR 보기")], async () => {
     const ids = boxes.filter(([, box]) => box.checked).map(([account]) => account.id);
     if (!ids.length) throw new Error("옮길 계정을 고르지 않음");
-    await store.confirmOwner("Codetap에서 계정을 QR로 내보내기");
-    ({ accounts } = await store.read());
+    accounts = await store.confirmOwner("Codetap에서 계정을 QR로 내보내기", owner?.value);
     const chosen = accounts.filter(({ id }) => ids.includes(id));
     if (!chosen.length) throw new Error("그사이 삭제된 계정임");
     await showPhoneQr(phoneLinks(chosen));
@@ -299,8 +317,9 @@ addEventListener("unhandledrejection", ({ reason }) => {
 });
 
 try {
-  ({ accounts, place } = await store.read());
+  await loadAccounts();
   showList();
 } catch (error) {
-  show(h("p", { className: "form message bad", role: "alert" }, error.message));
+  if (error instanceof store.VaultLocked) showVault(error.setup);
+  else show(h("p", { className: "form message bad", role: "alert" }, error.message));
 }

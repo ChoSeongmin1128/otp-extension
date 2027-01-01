@@ -17,11 +17,11 @@ export function testExtension(folder) {
   const renamed = source.replace('HOST = "otp_extension"', 'HOST = "otp_extension_test"');
   if (renamed === source) throw new Error("저장 프로그램의 이름을 바꾸지 못함");
   writeFileSync(store, renamed);
+  writeFileSync(join(copy, "fixture.html"), "<!doctype html><title>Test fixture</title><main></main>");
   return copy;
 }
 
-export async function launch(flags = []) {
-  const profile = mkdtempSync(join(tmpdir(), "otp-extension-"));
+export async function launch(flags = [], profile = mkdtempSync(join(tmpdir(), "otp-extension-"))) {
   const child = spawn(CHROME, [
     "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run",
     "--no-default-browser-check", "--use-mock-keychain", "--disable-background-networking", `--user-data-dir=${profile}`,
@@ -75,10 +75,10 @@ export async function launch(flags = []) {
     profile, send, attach,
     open: async (url) => attach((await send("Target.createTarget", { url })).targetId),
     targets: async (type) => (await send("Target.getTargets", { filter: [{ type }] })).targetInfos,
-    async close() {
+    async close({ keepProfile = false } = {}) {
       await send("Browser.close").catch(() => {});
       await ended;
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (!keepProfile) rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     },
   };
 }

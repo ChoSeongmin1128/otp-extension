@@ -7,19 +7,23 @@
 <body>
 <main class="tab">
   <h1>계정 가져오기</h1>
-  <section id="camera" hidden>
-    <video muted playsinline></video>
-    <p class="message" role="status"></p>
+  <section id="unlock" hidden></section>
+  <p id="storage-problem" class="message bad" role="alert" hidden></p>
+  <section id="import" hidden>
+    <section id="camera" hidden>
+      <video muted playsinline></video>
+      <p class="message" role="status"></p>
+    </section>
+    <button id="start" class="plain" type="button" hidden>카메라로 읽기</button>
+    <p id="problem" class="message bad" role="alert" hidden></p>
+    <label class="drop">
+      <span>QR을 캡처한 이미지나 내보낸 파일을 끌어다 놓거나, 붙여넣음</span>
+      <span class="plain">파일 선택</span>
+      <input type="file" accept="image/*,.json,.txt" multiple>
+    </label>
+    <div id="password"></div>
+    <ul class="results" role="status"></ul>
   </section>
-  <button id="start" class="plain" type="button" hidden>카메라로 읽기</button>
-  <p id="problem" class="message bad" role="alert" hidden></p>
-  <label class="drop">
-    <span>QR을 캡처한 이미지나 내보낸 파일을 끌어다 놓거나, 붙여넣음</span>
-    <span class="plain">파일 선택</span>
-    <input type="file" accept="image/*,.json,.txt" multiple>
-  </label>
-  <div id="password"></div>
-  <ul class="results" role="status"></ul>
 </main>
 <script type="module" src="import.js"></script>
 </body>

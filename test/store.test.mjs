@@ -50,6 +50,7 @@ const computer = onWindows ? windows : mac;
 const { program } = computer;
 const clear = () => computer.clear();
 const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "tester", secret: toBase32(new TextEncoder().encode(`made up ${issuer}`)), algorithm: "SHA-1", digits: 6, period: 30, ...more });
+const PASSWORD = "made up vault phrase";
 const open = [];
 
 const source = testExtension(folder);
@@ -61,12 +62,14 @@ async function profile({ withProgram = true, path: extension = source } = {}) {
   const { id } = await browser.send("Extensions.loadUnpacked", { path: extension });
   if (withProgram) install();
   else computer.unregister();
-  const page = await browser.open(`chrome-extension://${id}/import.html`);
-  await page.until(() => document.readyState === "complete" && document.querySelector(".results"));
+  const page = await browser.open(`chrome-extension://${id}/fixture.html`);
+  await page.until(() => document.readyState === "complete" && document.title === "Test fixture");
   return {
     install, page, browser, id,
     add: (accounts) => page.run(async (list) => (await (await import("./store.js")).add(list)).count, accounts),
     read: () => page.run(async () => (await import("./store.js")).read().catch((error) => ({ error: error.message }))),
+    unlock: (setup = false, password = PASSWORD) => page.run(async (value, create) => (await import("./store.js")).unlock(value, create), password, setup),
+    seedLegacy: (accounts) => page.run((list) => chrome.storage.local.set({ accounts: list }), accounts),
     raw: () => page.run(() => chrome.storage.local.get()),
   };
 }
@@ -96,22 +99,28 @@ test("두 프로필이 같은 계정을 보고, 함께 저장해도 빠지지 �
 test("브라우저에 저장했던 계정을 키체인으로 옮기고 합친다", async () => {
   clear();
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
+  await one.unlock(true);
+  await two.unlock(true);
   await one.add([make("개인"), make("둘 다")]);
   await two.add([make("둘 다"), make("회사")]);
   assert.match((await one.read()).place, /이 프로필에만/);
+  await one.page.run(() => chrome.storage.session.clear());
   one.install();
   two.install();
+  assert.match((await one.read()).error, /보관함을 먼저 열어야 함/);
+  assert.deepEqual(await one.raw(), {});
+  await one.unlock();
   assert.deepEqual(names(await one.read()), ["개인", "둘 다"]);
   assert.deepEqual(names(await two.read()), ["개인", "둘 다", "회사"]);
-  const { accounts } = await one.read();
   assert.deepEqual(await one.raw(), { shared: true });
+  assert.equal(await one.page.run(async () => (await (await import("./vault.js")).readRecord()).kind), "shared");
 });
 
 test("옮긴 뒤 브라우저의 자료 파일에 키가 남지 않는다", async () => {
   clear();
   const one = await profile({ withProgram: false });
   const account = make("흔적");
-  await one.add([account]);
+  await one.seedLegacy([account]);
   const files = (path) => readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(path, entry.name)) : entry.isFile() ? [join(path, entry.name)] : []));
   const left = () => files(one.browser.profile).filter((path) => { try { return readFileSync(path).includes(account.secret); } catch { return false; } }).length;
   for (let wait = 40; wait > 0 && !left(); wait--) await pause(100);
@@ -122,12 +131,45 @@ test("옮긴 뒤 브라우저의 자료 파일에 키가 남지 않는다", asyn
   assert.equal(left(), 0);
 });
 
+test("브라우저에 평문 저장을 막고, 이관 중 멈춰도 비밀번호를 확인한 뒤 원본을 지운다", async () => {
+  const one = await profile({ withProgram: false });
+  const account = make("단독 보관함 이관");
+  const files = (path) => readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(path, entry.name)) : entry.isFile() ? [join(path, entry.name)] : []));
+  const hasPlaintext = () => files(one.browser.profile).some((path) => { try { return readFileSync(path).includes(account.secret); } catch { return false; } });
+  await assert.rejects(one.add([account]), /비밀번호를 먼저 만듦/);
+  assert.deepEqual(await one.raw(), {});
+  await one.seedLegacy([account]);
+  for (let wait = 40; wait > 0 && !hasPlaintext(); wait--) await pause(100);
+  assert.ok(hasPlaintext());
+  assert.match((await one.read()).error, /비밀번호를 먼저 만듦/);
+  await one.page.run(() => {
+    const clear = chrome.storage.local.clear;
+    chrome.storage.local.clear = async () => {
+      chrome.storage.local.clear = clear;
+      throw new Error("정리 전에 중단");
+    };
+  });
+  await assert.rejects(one.unlock(true), /정리 전에 중단/);
+  assert.deepEqual(await one.raw(), { accounts: [account] });
+  await one.page.run(() => chrome.storage.session.clear());
+  await assert.rejects(one.unlock(false, "wrong test password"), /맞지 않거나/);
+  assert.deepEqual(await one.raw(), { accounts: [account] });
+  await one.unlock();
+  assert.deepEqual((await one.read()).accounts, [account]);
+  assert.deepEqual(await one.raw(), {});
+  const record = await one.page.run(async () => (await import("./vault.js")).readRecord());
+  assert.equal(record.kind, "codetap-vault");
+  assert.doesNotMatch(JSON.stringify(record), new RegExp([account.secret, account.issuer, PASSWORD].join("|")));
+  for (let wait = 40; wait > 0 && hasPlaintext(); wait--) await pause(100);
+  assert.equal(hasPlaintext(), false);
+});
+
 test("키가 같아도 코드가 다르게 나오는 계정은 합치지 않는다", async () => {
   clear();
   const [one, two] = await Promise.all([profile({ withProgram: false }), profile({ withProgram: false })]);
   const plain = make("같은 키");
-  await one.add([plain]);
-  await two.add([{ ...plain, algorithm: "SHA-256", digits: 8, period: 60 }]);
+  await one.seedLegacy([plain]);
+  await two.seedLegacy([{ ...plain, algorithm: "SHA-256", digits: 8, period: 60 }]);
   one.install();
   two.install();
   await one.read();
@@ -139,7 +181,7 @@ test("옮겨도 계정의 ID가 그대로라, 열려 있던 화면에서 지울 
   clear();
   const one = await profile({ withProgram: false });
   const account = make("지울 계정");
-  await one.add([account]);
+  await one.seedLegacy([account]);
   one.install();
   assert.equal((await one.read()).accounts[0].id, account.id);
   const change = (id) => one.page.run(async (target) => (await import("./store.js")).remove(target).then((left) => left.length, (error) => error.message), id);
@@ -150,6 +192,7 @@ test("옮겨도 계정의 ID가 그대로라, 열려 있던 화면에서 지울 
 test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그대로 쓴다", { skip: onWindows }, async () => {
   clear();
   const one = await profile({ withProgram: false });
+  await one.unlock(true);
   await one.add([make("처음")]);
   const refusing = join(folder, "refusing");
   writeFileSync(refusing, `#!/bin/sh\nprintf '\\022\\000\\000\\000{"error":"거절"}'\n`, { mode: 0o755 });
@@ -157,9 +200,48 @@ test("키체인이 거절하면 옮기지 않고 브라우저의 계정을 그�
   const found = await one.read();
   assert.deepEqual(names(found), ["처음"]);
   assert.match(found.place, /이 프로필에만.*거절/);
-  assert.equal((await one.raw()).accounts.length, 1);
+  assert.deepEqual(await one.raw(), {});
   await assert.rejects(one.add([make("새 계정")]), /거절/);
-  assert.equal((await one.raw()).accounts.length, 1);
+  assert.deepEqual(names(await one.read()), ["처음"]);
+});
+
+test("공용 저장 뒤 응답을 잃으면 이관을 끝낼 때까지 브라우저에서 수정할 수 없다", async () => {
+  clear();
+  const one = await profile({ withProgram: false });
+  const account = make("답을 받지 못한 이관");
+  await one.unlock(true);
+  await one.add([account]);
+  one.install();
+  await one.page.run(() => {
+    const send = chrome.runtime.sendNativeMessage.bind(chrome.runtime);
+    chrome.runtime.sendNativeMessage = async (host, message) => {
+      const answer = await send(host, message);
+      if (message.next && answer.data) {
+        chrome.runtime.sendNativeMessage = () => Promise.reject(new Error("Specified native messaging host not found."));
+        globalThis.restoreNative = () => { chrome.runtime.sendNativeMessage = send; };
+        throw new Error("저장 응답을 받지 못함");
+      }
+      return answer;
+    };
+  });
+  assert.match((await one.read()).error, /저장 응답을 받지 못함/);
+  await assert.rejects(one.add([make("뒤이어 추가")]), /연결하지 못함/);
+  await one.page.run(() => globalThis.restoreNative());
+  assert.deepEqual((await one.read()).accounts, [account]);
+  assert.deepEqual(await one.raw(), { shared: true });
+});
+
+test("기존 계정이나 저장 프로그램의 응답을 읽지 못하면 원본을 지우지 않는다", async () => {
+  clear();
+  const one = await profile();
+  await one.page.run(() => chrome.storage.local.set({ accounts: { unreadable: true } }));
+  assert.match((await one.read()).error, /원본을 남김/);
+  assert.deepEqual(await one.raw(), { accounts: { unreadable: true } });
+  const account = make("원본 계정");
+  await one.seedLegacy([account]);
+  await one.page.run(() => { chrome.runtime.sendNativeMessage = async () => ({}); });
+  assert.match((await one.read()).error, /목록을 반환하지 않음/);
+  assert.deepEqual(await one.raw(), { accounts: [account] });
 });
 
 test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴다", async () => {
@@ -170,7 +252,7 @@ test("권한이 늘기 전에는 새로고침을 알리고, 누르면 함께 쓴
   const older = { ...manifest, permissions: manifest.permissions.filter((name) => name !== "nativeMessaging") };
   writeFileSync(join(copy, "manifest.json"), JSON.stringify(older));
   const one = await profile({ path: copy });
-  await one.add([make("처음")]);
+  await one.seedLegacy([make("처음")]);
   writeFileSync(join(copy, "manifest.json"), JSON.stringify(manifest));
   const settings = await one.browser.open("chrome://extensions");
   await settings.until(() => globalThis.chrome?.developerPrivate);
@@ -212,6 +294,16 @@ test("운영체제가 확인해 주지 않으면 내보내지 않는다", async 
   const refused = await one.page.run(async () => (await import("./store.js")).confirmOwner("시험").then(() => "확인됨", (error) => error.message));
   assert.match(refused, /본인 확인을 하지 못해 내보내지 않음: ./);
   assert.doesNotMatch(refused, /허용하지 않은|연결|host/);
+  await one.page.run(async () => {
+    const { confirmOwner } = await import("./store.js");
+    const send = chrome.runtime.sendNativeMessage.bind(chrome.runtime);
+    for (const answer of [{ confirmed: "0" }, { confirmed: true, error: "거절" }, { data: "[]" }]) {
+      chrome.runtime.sendNativeMessage = (host, message) => message.confirm ? Promise.resolve(answer) : send(host, message);
+      if (await confirmOwner("시험").then(() => true, () => false)) throw new Error("확인 실패 응답으로 내보냄");
+    }
+    chrome.runtime.sendNativeMessage = (host, message) => message.confirm ? Promise.resolve({ confirmed: "1" }) : send(host, message);
+    await confirmOwner("시험");
+  });
 });
 
 test("브라우저가 아닌 프로그램은 키를 읽지 못한다", { skip: onWindows }, async () => {

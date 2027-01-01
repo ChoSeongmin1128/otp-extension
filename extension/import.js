@@ -2,7 +2,7 @@ import { readBackup } from "./backup.js";
 import { QrError, readLines, readQr } from "./otp.js";
 import { canRead, readCodes, readImage } from "./qr.js";
 import * as store from "./store.js";
-import { form, h, password } from "./ui.js";
+import { form, h, password, vaultForm, vaultTitle } from "./ui.js";
 
 const at = (selector) => document.querySelector(selector);
 const results = at(".results");
@@ -119,12 +119,42 @@ async function readFiles(files) {
 
 const drop = at(".drop");
 at("input[type=file]").addEventListener("change", async ({ target }) => { await readFiles([...target.files]); target.value = ""; });
-addEventListener("paste", (event) => readFiles([...event.clipboardData.files]));
-addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("over"); });
+const importer = at("#import");
+addEventListener("paste", (event) => { if (!importer.hidden) readFiles([...event.clipboardData.files]); });
+addEventListener("dragover", (event) => { event.preventDefault(); if (!importer.hidden) drop.classList.add("over"); });
 addEventListener("dragleave", () => drop.classList.remove("over"));
-addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("over"); readFiles([...event.dataTransfer.files]); });
+addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("over"); if (!importer.hidden) readFiles([...event.dataTransfer.files]); });
 at("#start").addEventListener("click", startCamera);
 
-if (!canRead) at(".drop span").textContent = "맥에서 내보낸 파일을 끌어다 놓거나, 붙여넣음";
-else if (location.hash === "#camera") startCamera();
-else at("#start").hidden = false;
+function showImporter() {
+  importer.hidden = false;
+  if (!canRead) at(".drop span").textContent = "맥에서 내보낸 파일을 끌어다 놓거나, 붙여넣음";
+  else if (location.hash === "#camera") startCamera();
+  else at("#start").hidden = false;
+}
+
+function showUnlock(setup) {
+  const unlock = at("#unlock");
+  unlock.replaceChildren(h("h2", {}, vaultTitle(setup)), vaultForm(setup, async (password) => {
+    await store.unlock(password, setup);
+    await store.read();
+    unlock.replaceChildren();
+    unlock.hidden = true;
+    showImporter();
+  }));
+  unlock.hidden = false;
+  unlock.querySelector("input").focus();
+}
+
+try {
+  const { setup } = await store.read();
+  if (setup) showUnlock(true);
+  else showImporter();
+} catch (error) {
+  if (error instanceof store.VaultLocked) showUnlock(error.setup);
+  else {
+    const message = at("#storage-problem");
+    message.textContent = error.message;
+    message.hidden = false;
+  }
+}

@@ -1,3 +1,7 @@
+import * as vault from "./vault.js";
+
+export { VaultLocked } from "./vault.js";
+
 const HOST = "otp_extension";
 const { local } = chrome.storage;
 // 크롬은 저장 프로그램의 답을 1MB까지만 받는다. 넘게 저장하면 다시 읽지 못한다. 따옴표가 두 배로 늘 수 있어 반만 쓴다.
@@ -10,7 +14,17 @@ const SHARED = { Mac: "맥의 키체인", Win: "암호화된 파일" }[navigator
 // 확장 폴더가 바뀌어도 권한은 확장을 새로고침해야 늘어난다.
 export const needsReload = !chrome.runtime.sendNativeMessage;
 
-const parse = (data) => (data ? JSON.parse(data) : []);
+function parse(data) {
+  try {
+    const accounts = data === "" ? [] : JSON.parse(data);
+    if (typeof data === "string" && Array.isArray(accounts)) return accounts;
+  } catch {}
+  throw new StoreError("저장 프로그램이 계정 목록을 반환하지 않음");
+}
+const missing = (error) => needsReload || [
+  "Specified native messaging host not found.",
+  "Native messaging host host name is not registered.",
+].includes(error.message);
 
 async function send(message) {
   if (needsReload) throw new Error("확장을 새로고침해야 함");
@@ -19,42 +33,101 @@ async function send(message) {
 
 async function ask(message) {
   const answer = await send(message);
+  if (!answer || typeof answer !== "object") throw new StoreError("저장 프로그램의 응답을 읽을 수 없음");
   if (answer.error) throw new StoreError(`${SHARED}에서 계정을 읽거나 저장하지 못함: ${answer.error}`);
   return answer;
 }
 
-// 저장 프로그램이 있으면 프로필끼리 함께 쓰는 곳을, 없으면 이 브라우저의 저장소를 쓴다.
-// 한 번 함께 쓰는 곳으로 옮긴 뒤에는 돌아가지 않는다. 돌아가면 프로필마다 계정이 달라진다.
 async function open() {
-  // 저장 프로그램이 켜지는 동안 기다리지 않게 함께 부른다.
-  const asked = ask({}).then((answer) => () => answer.data, (error) => () => { throw error; });
-  const { accounts = [], shared = false } = await local.get(["accounts", "shared"]);
-  let data;
-  try {
-    data = (await asked)();
-    if (!shared) data = await moveToShared(data, accounts);
-  } catch (error) {
-    const failed = error instanceof StoreError;
-    const problem = failed ? error.message : `저장 프로그램과 연결하지 못함: ${error.message}`;
-    if (shared) throw new StoreError(problem);
-    // 프로그램이 있는데 실패했으면 보여 주기만 한다. 여기에 저장하면 키가 암호화되지 않고, 다음에 옮길 때 바꾼 것이 어긋난다.
-    const save = failed ? () => { throw new StoreError(problem); } : saveInBrowser;
-    return { accounts, save, place: ["이 프로필에만 저장됨", SHARED && problem].filter(Boolean).join(". ") };
+  const asked = ask({}).catch((error) => ({ failure: error }));
+  const { accounts: legacy, shared } = await local.get(["accounts", "shared"]);
+  if (shared) return sharedStore(await asked);
+
+  const [record, host] = await Promise.all([vault.readRecord(), asked]);
+  if (record?.kind === "shared") {
+    const store = sharedStore(host);
+    await finishShared();
+    return store;
   }
-  return { accounts: parse(data), save: (change) => changeShared(data, change), place: `프로필끼리 함께 씀(${SHARED})` };
+  checkLegacy(legacy);
+  const sealed = record?.kind === "legacy" ? undefined : record;
+  if (!host.failure) {
+    parse(host.data);
+    const accounts = sealed ? (await openVault(sealed, legacy)).accounts : legacy ?? [];
+    return sharedStore({ data: await moveToShared(host.data, accounts, sealed) });
+  }
+  if (record?.transferring) throw connectionError(host.failure);
+
+  const unavailable = missing(host.failure) ? null : connectionError(host.failure);
+  if (!sealed) {
+    if (unavailable) throw unavailable;
+    if (legacy?.length) throw new vault.VaultLocked(true);
+    return { accounts: [], browserOnly: true, setup: true, save: () => { throw new vault.VaultLocked(true); } };
+  }
+  const { accounts, key } = await openVault(sealed, legacy);
+  return {
+    accounts, browserOnly: true, place: ["이 프로필에만 암호화해 저장함", unavailable?.message].filter(Boolean).join(". "),
+    save: async (change) => {
+      if (unavailable) throw unavailable;
+      const next = change(accounts);
+      await vault.writeAccounts(next, sealed, key);
+      return next;
+    },
+    confirm: async (_reason, password) => {
+      if (!password) throw new StoreError("본인 확인을 하지 못해 내보내지 않음. 보관함 비밀번호가 필요함");
+      return (await vault.readAccounts(sealed, password)).accounts;
+    },
+  };
 }
 
-async function moveToShared(data, accounts) {
+function connectionError(error) {
+  return error instanceof StoreError ? error : new StoreError(`저장 프로그램과 연결하지 못함: ${error.message}`);
+}
+
+function sharedStore({ data, failure }) {
+  if (failure) throw connectionError(failure);
+  return {
+    accounts: parse(data), place: `프로필끼리 함께 씀(${SHARED})`,
+    save: async (change) => parse(await changeShared(data, change)),
+    confirm: async (reason) => {
+      const { confirmed, error } = (await send({ confirm: reason }).catch(({ message }) => ({ error: message }))) ?? {};
+      if (error || (confirmed !== true && confirmed !== "1")) throw new StoreError(`본인 확인을 하지 못해 내보내지 않음${error ? `: ${error}` : ""}`);
+      return parse((await ask({})).data);
+    },
+  };
+}
+
+async function openVault(sealed, legacy, password) {
+  const opened = await vault.readAccounts(sealed, password, password !== undefined);
+  if (legacy !== undefined) {
+    if (JSON.stringify(opened.accounts) !== JSON.stringify(legacy)) throw new StoreError("이관한 계정과 기존 계정이 달라 원본을 남김");
+    await local.clear();
+  }
+  return opened;
+}
+
+function checkLegacy(accounts) {
+  if (accounts !== undefined && !Array.isArray(accounts)) throw new StoreError("기존 계정 목록을 읽지 못해 원본을 남김");
+}
+
+async function moveToShared(data, accounts, sealed) {
   if (accounts.length) {
+    await vault.markTransfer(sealed);
     await changeShared(data, (all) => join(all, accounts).accounts);
     ({ data } = await ask({}));
     const stored = parse(data);
     if (!accounts.every((one) => stored.some((other) => isSame(one, other)))) throw new StoreError("옮긴 계정이 맞지 않음");
   }
-  // 항목만 지우면 크롬의 자료 파일에 키가 그대로 남는다. 모두 비우면 파일이 함께 지워진다.
-  await local.clear();
-  await local.set({ shared: true });
+  // 암호화된 대상이 확인된 뒤에만 원본을 지운다. 중단되면 이 표식으로 정리를 이어 간다.
+  await vault.markShared();
+  await finishShared();
   return data;
+}
+
+async function finishShared() {
+  await local.clear();
+  await vault.forget();
+  await local.set({ shared: true });
 }
 
 async function changeShared(previous, change) {
@@ -67,21 +140,30 @@ async function changeShared(previous, change) {
   }
 }
 
-async function saveInBrowser(change) {
-  const accounts = change((await local.get({ accounts: [] })).accounts);
-  await local.set({ accounts });
-  return JSON.stringify(accounts);
-}
-
 // 첫 화면과 가져오기 탭이 함께 저장해도 한쪽이 지워지지 않게 차례로 한다.
 const inTurn = (work) => navigator.locks.request("accounts", work);
 
 export const read = () => inTurn(async () => {
-  const { accounts, place } = await open();
-  return { accounts, place };
+  const { accounts, place = "", browserOnly = false, setup = false } = await open();
+  return { accounts, place, browserOnly, setup };
 });
 
-export const update = (change) => inTurn(async () => parse(await (await open()).save(change)));
+export const update = (change) => inTurn(async () => (await open()).save(change));
+
+export const unlock = (password, setup = false) => inTurn(async () => {
+  const { accounts: legacy, shared } = await local.get(["accounts", "shared"]);
+  if (shared) return;
+  checkLegacy(legacy);
+  const sealed = await vault.readRecord();
+  if (sealed?.kind === "shared" || sealed?.kind === "legacy") return;
+  if (sealed) {
+    await openVault(sealed, legacy, password);
+  } else {
+    if (!setup) throw new vault.VaultLocked(true);
+    await vault.create(legacy ?? [], password);
+    if (legacy !== undefined) await local.clear();
+  }
+});
 
 // 다른 화면이나 프로필에서 이미 지운 계정이면 됐다고 하지 않는다.
 export const remove = (id) => update((all) => {
@@ -89,11 +171,11 @@ export const remove = (id) => update((all) => {
   return all.filter((one) => one.id !== id);
 });
 
-// 확인받았다는 답이 있을 때만 넘어간다. 이 물음을 모르는 이전 저장 프로그램은 오류 없이 계정을 답한다.
-export async function confirmOwner(reason) {
-  const { confirmed, error } = await send({ confirm: reason }).catch(({ message }) => ({ error: message }));
-  if (!confirmed) throw new StoreError(`본인 확인을 하지 못해 내보내지 않음${error ? `: ${error}` : ""}`);
-}
+export const confirmOwner = (reason, password) => inTurn(async () => {
+  const { confirm } = await open();
+  if (!confirm) throw new StoreError("본인 확인을 하지 못해 내보내지 않음");
+  return confirm(reason, password);
+});
 
 // 앱마다 이름을 다르게 적으므로, 같은 코드가 나오면 같은 계정으로 본다.
 const isSame = (a, b) => ["secret", "algorithm", "digits", "period"].every((key) => a[key] === b[key]);

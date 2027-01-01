@@ -82,6 +82,7 @@ button.row:hover, label.row:hover { background: var(--fill); }
 
 .tab { max-width: 640px; margin: 40px auto; padding: 0 20px; display: grid; gap: 16px; }
 .tab h1 { font-size: 20px; font-weight: 600; }
+.tab #import { display: grid; gap: 16px; }
 .tab video { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; background: #2a312d; }
 .drop { display: grid; justify-items: center; gap: 10px; padding: 22px; border: 2px dashed var(--line); border-radius: 10px; color: var(--soft); }
 .drop { position: relative; cursor: pointer; }

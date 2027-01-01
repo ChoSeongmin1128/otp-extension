@@ -1,9 +1,7 @@
 import { checkAccount } from "./otp.js";
+import { decode, deriveMaterial, encode, importKey, ITERATIONS, MIN_PASSWORD, random } from "./seal.js";
 
-// OWASP의 최소는 600,000번. 이 값은 M4 Pro에서 약 140ms로, 200ms 안에 반응하는 선에서 올린 것이다.
-const ITERATIONS = 2_000_000;
-// NIST SP 800-63B-4가 비밀번호 하나로만 지킬 때 정한 최소 길이.
-export const MIN_PASSWORD = 15;
+export { MIN_PASSWORD };
 
 // 손으로 옮겨 적을 수 있게 헷갈리는 0, 1, l, o를 뺐다. 32글자 가운데 16개라 80비트다.
 const LETTERS = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -12,13 +10,10 @@ export const randomPassword = () => Array.from(crypto.getRandomValues(new Uint8A
 
 export class BackupError extends Error {}
 
-const encode = (bytes) => btoa(Array.from(new Uint8Array(bytes), (byte) => String.fromCharCode(byte)).join(""));
-const decode = (text) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
-const random = (size) => encode(crypto.getRandomValues(new Uint8Array(size)));
-
 async function cipher(password, { version, salt, iterations, iv }) {
-  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: decode(salt), iterations }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const material = await deriveMaterial(password, salt, iterations);
+  const key = await importKey(material);
+  material.fill(0);
   const additionalData = new TextEncoder().encode(JSON.stringify([version, salt, iterations]));
   return [{ name: "AES-GCM", iv: decode(iv), additionalData }, key];
 }

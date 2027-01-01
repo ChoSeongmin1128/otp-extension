@@ -17,8 +17,9 @@ const make = (issuer, more = {}) => ({ id: crypto.randomUUID(), issuer, name: "t
 const fromPhone = [make("GitHub"), make("Example", { name: "한글 이름", digits: 8 }), make("Other", { algorithm: "SHA-256" })];
 const onPage = make("Shop");
 const many = [make("하나"), make("둘")];
+const VAULT_PASSWORD = "made up vault password";
 
-let server, browser, id, port;
+let server, browser, id, port, extension;
 
 function qrImage(text, scale = 4) {
   const modules = qrModules(text);
@@ -49,7 +50,21 @@ before(async () => {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   port = server.address().port;
   browser = await launch(["--host-resolver-rules=MAP *.test 127.0.0.1", "--ignore-certificate-errors", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${fakeCamera(phoneLinks(fromPhone)[0].link)}`]);
-  ({ id } = await browser.send("Extensions.loadUnpacked", { path: testExtension(folder) }));
+  extension = testExtension(folder);
+  ({ id } = await browser.send("Extensions.loadUnpacked", { path: extension }));
+  const popup = await extensionPage("popup.html");
+  await click(popup, "계정 추가");
+  if (!qr.skip) {
+    await click(popup, "이 페이지의 QR 읽기");
+    await enterPasswords(popup, VAULT_PASSWORD, "another test password");
+    await popup.until(() => document.querySelector("form [role=alert]")?.textContent.includes("두 비밀번호"));
+    await enterPasswords(popup, VAULT_PASSWORD, VAULT_PASSWORD);
+    await popup.until(() => document.querySelector(".menu b"));
+  } else {
+    const fixture = await extensionPage("fixture.html");
+    await fixture.run(async (value) => (await import("./store.js")).unlock(value, true), VAULT_PASSWORD);
+  }
+  await browser.send("Target.closeTarget", { targetId: popup.targetId });
   if (!qr.skip) return;
   const page = await extensionPage("import.html");
   await page.run(async (accounts) => { await (await import("./store.js")).add(accounts); }, [...fromPhone, onPage]);
@@ -88,28 +103,38 @@ async function visit(path) {
 
 const extensionPage = async (path) => {
   const page = await browser.open(`chrome-extension://${id}/${path}`);
-  await page.until(() => document.readyState === "complete" && document.body.childElementCount > 0);
+  await page.until((name) => document.readyState === "complete" && (name.startsWith("import")
+    ? !document.querySelector("#import").hidden
+    : document.querySelector("header, main, [role=alert]")), path);
   return page;
 };
 const click = (popup, text) => popup.run((label) => { const found = [...document.querySelectorAll("button")].find((one) => one.textContent.includes(label) || one.title === label); if (!found) throw new Error(`단추 없음: ${label} / ${document.body.innerText}`); found.click(); }, text);
 const text = (popup) => popup.run(() => document.body.innerText);
-const stored = async () => { const page = await extensionPage("import.html"); const { accounts } = await page.run(() => chrome.storage.local.get()); await browser.send("Target.closeTarget", { targetId: page.targetId }); return accounts ?? []; };
+const readAccounts = async () => (await (await import("./store.js")).read()).accounts;
+const setAccounts = async (accounts) => (await import("./store.js")).update(() => accounts);
+const stored = async () => {
+  const page = await extensionPage("fixture.html");
+  const accounts = await page.run(readAccounts);
+  await browser.send("Target.closeTarget", { targetId: page.targetId });
+  return accounts;
+};
 // 시험하는 사이 30초가 넘어가면 바로 앞 코드도 맞다.
 async function assertCode(shown, account) {
   const codes = await Promise.all([0, 30000].map((ago) => codeFor(account, Date.now() - ago)));
   assert.ok(codes.some((code) => shown.replace(/\s/g, "").includes(code)), `${shown} / ${codes}`);
 }
-// 운영체제의 확인 창은 시험에서 띄우지 않고 저장 프로그램의 답을 바꾼다.
-const answerConfirm = (popup, answer) => popup.run((given) => { chrome.runtime.sendNativeMessage = async (_, { confirm }) => { if (!confirm) throw new Error("없음"); return given; }; }, answer);
-// 저장 프로그램이 없을 때, 취소했을 때, 오류가 났을 때, 이 물음을 모르는 이전 프로그램일 때.
+const enterPasswords = (page, ...values) => page.run((given) => {
+  const fields = document.querySelectorAll("form input[type=password]");
+  for (const [index, value] of given.entries()) fields[index].value = value;
+  document.querySelector("form").requestSubmit();
+}, values);
+
 async function assertRefused(popup, label) {
-  for (const answer of [null, { confirmed: false }, { error: "거절" }, { data: "[]" }]) {
-    if (answer) await answerConfirm(popup, answer);
-    await click(popup, label);
-    await popup.until(() => !document.querySelector("button.main").disabled);
-    assert.match(await popup.run(() => document.querySelector("form [role=alert]").innerText), /본인 확인을 하지 못해 내보내지 않음/, JSON.stringify(answer));
-  }
-  await answerConfirm(popup, { confirmed: true });
+  const owner = (value) => popup.run((typed) => { document.querySelector('input[aria-label="보관함 비밀번호"]').value = typed; }, value);
+  await owner("wrong vault password");
+  await click(popup, label);
+  await popup.until(() => document.querySelector("form [role=alert]")?.innerText.includes("맞지 않거나"));
+  await owner(VAULT_PASSWORD);
 }
 const plain = (list) => list.map(({ issuer, name, secret, algorithm, digits, period }) => ({ issuer, name, secret, algorithm, digits, period }));
 
@@ -219,11 +244,11 @@ test("페이지의 QR에 계정이 여러 개면 보여 주고 누른 뒤에 더
   await click(popup, "이 페이지의 QR 읽기");
   await popup.until(() => document.body.innerText.includes("계정 2개를 읽음"));
   assert.match(await text(popup), /하나[^]*둘/);
-  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts, before);
+  assert.deepEqual(await popup.run(readAccounts), before);
   await click(popup, "2개 추가");
   await popup.until(() => document.body.innerText.includes("2개 추가됨"));
-  assert.deepEqual((await popup.run(() => chrome.storage.local.get())).accounts.slice(before.length).map(({ issuer }) => issuer), ["하나", "둘"]);
-  await popup.run((accounts) => chrome.storage.local.set({ accounts }), before);
+  assert.deepEqual((await popup.run(readAccounts)).slice(before.length).map(({ issuer }) => issuer), ["하나", "둘"]);
+  await popup.run(setAccounts, before);
   await page.close();
 });
 
@@ -312,7 +337,7 @@ test("다른 확장이 내보낸 글에서 없는 계정만 더한다", async ()
   }, [make("다른 이름", { secret: fromPhone[0].secret }), make("새 계정")].map((account) => phoneLinks([account])[0].link).join("\n"));
   await page.until(() => document.querySelector(".results").innerText.includes("1개 추가됨, 1개는 이미 있음"));
   assert.deepEqual((await stored()).map((account) => account.issuer), [...before.map((account) => account.issuer), "새 계정"]);
-  await page.run((list) => chrome.storage.local.set({ accounts: list }), before);
+  await page.run(setAccounts, before);
 });
 
 test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () => {
@@ -352,7 +377,7 @@ test("화면에서 내보낸 파일로 지운 계정을 되살린다", async () 
 
   const importer = await extensionPage("import.html#file");
   await importer.run(async (content) => {
-    await chrome.storage.local.clear();
+    await (await import("./store.js")).update(() => []);
     const files = new DataTransfer();
     files.items.add(new File([content], "backup.json", { type: "application/json" }));
     document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true }));
@@ -415,4 +440,25 @@ test("계정 50개에서 100ms 안에 첫 화면을 그린다", async (context) 
   times.sort((a, b) => a - b);
   context.diagnostic(`가운데 값 ${Math.round(times[3])}ms, 가장 느린 값 ${Math.round(times[6])}ms`);
   assert.ok(times[3] < 100, times.join(", "));
+});
+
+test("브라우저를 다시 켜면 팝업과 가져오기 탭이 모두 잠기며 비밀번호는 한 번만 입력한다", async () => {
+  const before = await stored();
+  const { profile } = browser;
+  await browser.close({ keepProfile: true });
+  browser = await launch([], profile);
+  assert.equal((await browser.send("Extensions.loadUnpacked", { path: extension })).id, id);
+  const popup = await extensionPage("popup.html");
+  await popup.until(() => document.body.innerText.includes("보관함 열기"));
+  assert.equal(await popup.run(() => document.querySelector('input[type="search"]')), null);
+  const importer = await browser.open(`chrome-extension://${id}/import.html#file`);
+  await importer.until(() => document.querySelector("#unlock input"));
+  assert.equal(await importer.run(() => document.querySelector("#import").hidden), true);
+  await enterPasswords(popup, "wrong vault password");
+  await popup.until(() => document.querySelector("details:not([hidden])"));
+  await enterPasswords(popup, VAULT_PASSWORD);
+  await popup.until(() => document.querySelector('input[type="search"]'));
+  const ready = await extensionPage("import.html#file");
+  assert.equal(await ready.run(() => document.querySelector("#unlock").hidden), true);
+  assert.deepEqual(await stored(), before);
 });
