@@ -5,6 +5,8 @@ import hashlib
 import json
 import sys
 
+STORE_EXTENSION_ID = "jajolmnfedelellkngkadkmcahajcgin"
+
 manifest, program = sys.argv[1:]
 with open(manifest, encoding="utf-8") as file:
     key = base64.b64decode(json.load(file)["key"])
@@ -14,5 +16,8 @@ print(json.dumps({
     "description": "Codetap storage helper",
     "path": program,
     "type": "stdio",
-    "allowed_origins": [f"chrome-extension://{extension}/"],
+    "allowed_origins": [
+        f"chrome-extension://{extension_id}/"
+        for extension_id in dict.fromkeys((extension, STORE_EXTENSION_ID))
+    ],
 }, indent=2))
