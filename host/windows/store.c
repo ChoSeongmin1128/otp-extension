@@ -104,7 +104,7 @@ static DWORD confirm(Text reason) {
   // 확장 창의 것으로 띄워야 끝난 뒤 확장 창으로 돌아간다. 브라우저 창으로 돌아가면 확장 창이 닫힌다.
   const wchar_t *parent = wcsstr(GetCommandLineW(), L"--parent-window=");
   HWND window = parent ? (HWND)(UINT_PTR)_wcstoui64(parent + 16, NULL, 10) : NULL;
-  CREDUI_INFOW info = { sizeof info, IsWindow(window) ? window : NULL, text, L"인증 코드 확장", NULL };
+  CREDUI_INFOW info = { sizeof info, IsWindow(window) ? window : NULL, text, L"Codetap", NULL };
   DWORD error = ERROR_SUCCESS;
   for (int tries = 0; tries < 3; tries++) {
     ULONG package = 0, size = 0;

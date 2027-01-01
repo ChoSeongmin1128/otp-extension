@@ -11,7 +11,7 @@ with open(manifest, encoding="utf-8") as file:
 extension = "".join(chr(ord("a") + int(digit, 16)) for digit in hashlib.sha256(key).hexdigest()[:32])
 print(json.dumps({
     "name": "otp_extension",
-    "description": "OTP extension store",
+    "description": "Codetap storage helper",
     "path": program,
     "type": "stdio",
     "allowed_origins": [f"chrome-extension://{extension}/"],

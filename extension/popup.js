@@ -166,10 +166,10 @@ function showBackup() {
     h("button", { className: "main" }, "내보내기")], async () => {
     const { value } = first;
     if (value !== again.value) throw new Error("두 비밀번호가 다름");
-    await store.confirmOwner("인증 코드 확장의 모든 계정을 파일로 내보내기");
+    await store.confirmOwner("Codetap에서 모든 계정을 파일로 내보내기");
     ({ accounts } = await store.read());
     const url = URL.createObjectURL(new Blob([await writeBackup(accounts, value)], { type: "application/json" }));
-    h("a", { href: url, download: `인증 코드 ${new Date().toLocaleDateString("sv")}.json` }).click();
+    h("a", { href: url, download: `Codetap ${new Date().toLocaleDateString("sv")}.json` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showList("다운로드를 시작함. 저장된 파일을 확인함");
   }));
@@ -272,7 +272,7 @@ function showPhone() {
   const body = form(h("button", { className: "main" }, "QR 보기"), async () => {
     const ids = boxes.filter(([, box]) => box.checked).map(([account]) => account.id);
     if (!ids.length) throw new Error("옮길 계정을 고르지 않음");
-    await store.confirmOwner("인증 코드 확장의 계정을 QR로 내보내기");
+    await store.confirmOwner("Codetap에서 계정을 QR로 내보내기");
     ({ accounts } = await store.read());
     const chosen = accounts.filter(({ id }) => ids.includes(id));
     if (!chosen.length) throw new Error("그사이 삭제된 계정임");

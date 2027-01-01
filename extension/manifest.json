@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "인증 코드",
+  "name": "Codetap - OTP 인증 코드",
   "version": "0.1.0",
   "minimum_chrome_version": "130",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuMHwKm0/tu5awLB19x0jqPK+om0XZ12Vd+i61btY37lBs/2dWxLwWvWGk0d65xkF6WwvRPPLZk6mvha9a4WAOlXxCUs3H8buWIjc6MmCFxg3HV53gc86Vt+uMf+qLehXAQNCozzWLGKQZT5/i9QtOc4slsaXQy57Ao+biL1Oktp5Hhszcz1+HTrRJpmArmVGxre5NCapf1cZ/PyuQdPLep1M5I8EVZ9FWmrOo540Wm+fSKCZoDpUjftyMW3p9tWAmycZ05G2WktI/5YByjk9aaEgSpdwS3UmLhMl3E66sWwtUST1dhF5bK5wp573c9kIEbGv5lCJZPhLka8GyCIW7QIDAQAB",
@@ -11,7 +11,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "인증 코드"
+    "default_title": "Codetap"
   },
   "icons": {
     "16": "icons/16.png",
