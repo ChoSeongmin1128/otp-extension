@@ -12,7 +12,10 @@ for (const size of [16, 32, 48, 128]) {
     image.src = `data:image/svg+xml,${encodeURIComponent(source)}`;
     await image.decode();
     const canvas = Object.assign(document.createElement("canvas"), { width: side, height: side });
-    canvas.getContext("2d").drawImage(image, 0, 0, side, side);
+    const context = canvas.getContext("2d");
+    // 스토어용 128px 아이콘은 그림을 96px로 두고 양쪽에 16px 투명 여백을 둔다.
+    if (side === 128) context.drawImage(image, 6, 6, 116, 116, 16, 16, 96, 96);
+    else context.drawImage(image, 0, 0, side, side);
     return canvas.toDataURL().split(",")[1];
   }, svg, size);
   writeFileSync(new URL(`${size}.png`, folder), Buffer.from(data, "base64"));
