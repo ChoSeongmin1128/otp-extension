@@ -18,6 +18,7 @@ const PATHS = {
   search: "M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0M20 20l-4.5-4.5",
   back: "M14 6l-6 6 6 6",
   qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2",
+  key: "M4 15.5a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M11.7 12.3L20 4M16 8l3 3",
   camera: "M3 8h4l2-3h6l2 3h4v11H3zM8.5 13a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0",
   save: "M12 4v11M8 11l4 4 4-4M5 14v6h14v-6",
   open: "M12 15V4M8 8l4-4 4 4M5 14v6h14v-6",

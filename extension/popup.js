@@ -1,5 +1,5 @@
 import { MIN_PASSWORD, randomPassword, writeBackup } from "./backup.js";
-import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
+import { codeFor, phoneLinks, QrError, readQr, readSetupKey, secondsLeft } from "./otp.js";
 import { canRead, readImage } from "./qr.js";
 import * as store from "./store.js";
 import { form, h, icon, password, vaultScreen } from "./ui.js";
@@ -127,13 +127,25 @@ function showVault(create, after = showList, back, canReset = false) {
 
 const openTab = (path) => { chrome.tabs.create({ url: path }); window.close(); };
 const fileRow = (note) => menuRow("open", "파일에서 가져오기", note, () => openTab("import.html#file"));
-const addRows = () => (canRead ? [
-  menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", () => setup ? showVault(true, readPage, showAdd) : readPage()),
-  menuRow("camera", "Google Authenticator에서 가져오기", "폰에서 내보낸 QR", () => openTab("import.html#camera")),
-] : [fileRow("맥에서 내보낸 파일")]);
+function addRows() {
+  const key = menuRow("key", "설정 키 입력", "사이트에서 QR 대신 보이는 글자", () => setup ? showVault(true, showSetupKey, showAdd) : showSetupKey());
+  return canRead ? [
+    menuRow("qr", "이 페이지의 QR 읽기", "지금 탭에 보이는 QR", () => setup ? showVault(true, readPage, showAdd) : readPage()),
+    menuRow("camera", "Google Authenticator에서 가져오기", "폰에서 내보낸 QR", () => openTab("import.html#camera")),
+    key,
+  ] : [key, fileRow("내보낸 파일")];
+}
 
 function showAdd() {
   show(titleBar("계정 추가"), h("div", { className: "menu" }, addRows()));
+}
+
+function showSetupKey() {
+  const issuer = h("input", { className: "field", placeholder: "이름(예: GitHub)", ariaLabel: "계정 이름", autocomplete: "off", required: true, autofocus: true });
+  const key = h("input", { className: "field", placeholder: "설정 키", ariaLabel: "설정 키", autocomplete: "off", spellcheck: false, required: true });
+  show(titleBar("설정 키 입력", showAdd), form([issuer, key, h("button", { className: "main" }, "추가")], async () => {
+    await addFound([readSetupKey(issuer.value, key.value)]);
+  }));
 }
 
 async function addFound(found) {

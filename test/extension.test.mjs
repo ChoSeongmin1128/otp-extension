@@ -179,16 +179,16 @@ test("카메라가 없으면 까닭을 한 번만 알리고 다시 누를 수 �
   assert.equal((await shown()).split("덮개").length, 2);
 });
 
-test("QR을 읽지 못하는 브라우저에서는 파일에서 가져오기만 보인다", async () => {
+test("QR을 읽지 못하는 브라우저에서는 설정 키와 파일을 등록할 수 있다", async () => {
   const page = await browser.open("about:blank");
   await page.send("Page.enable");
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete globalThis.BarcodeDetector" });
   await page.send("Page.navigate", { url: `chrome-extension://${id}/popup.html` });
   await page.until(() => document.querySelector(".bar .icon"));
   await click(page, "계정 추가");
-  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".menu b")].map((one) => one.innerText)), ["파일에서 가져오기"]);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".menu b")].map((one) => one.innerText)), ["설정 키 입력", "파일에서 가져오기"]);
   await page.send("Page.navigate", { url: `chrome-extension://${id}/import.html#camera` });
-  await page.until(() => document.querySelector(".drop").innerText.includes("맥에서 내보낸 파일"));
+  await page.until(() => !document.querySelector("#import")?.hidden && document.querySelector(".drop span")?.textContent.startsWith("내보낸 파일"));
   assert.deepEqual(await page.run(() => ["#start", "#camera"].map((one) => document.querySelector(one).hidden)), [true, true]);
   await page.run(() => {
     const files = new DataTransfer();
@@ -493,4 +493,32 @@ test("비밀번호 분실 도움말에서 돌아가면 계정이 보존되고 �
   await locked.until(() => document.querySelector('input[type="search"]'));
   assert.deepEqual(await stored(), []);
   assert.deepEqual(await page.run(() => chrome.storage.local.get()), {});
+});
+
+test("새 설치에서 백업 없이 설정 키로 첫 계정을 등록한다", async () => {
+  const fresh = await launch();
+  try {
+    const { id: freshId } = await fresh.send("Extensions.loadUnpacked", { path: extension });
+    const popup = await fresh.open(`chrome-extension://${freshId}/popup.html`);
+    await popup.until(() => document.querySelector(".menu b"));
+    await click(popup, "설정 키 입력");
+    await popup.until(() => document.querySelector("h1")?.textContent === "보관함 비밀번호 만들기");
+    await enterPasswords(popup, VAULT_PASSWORD, VAULT_PASSWORD);
+    await popup.until(() => document.querySelector("h1")?.textContent === "설정 키 입력");
+    const fill = (secret) => popup.run((value) => {
+      document.querySelector('input[aria-label="계정 이름"]').value = "Manual fixture";
+      document.querySelector('input[aria-label="설정 키"]').value = value;
+      document.querySelector("form").requestSubmit();
+    }, secret);
+    await fill("test0");
+    await popup.until(() => document.querySelector("form [role=alert]")?.innerText.includes("영문과 숫자 2~7"));
+    assert.deepEqual(await popup.run(readAccounts), []);
+    const account = make("Manual fixture", { name: "" });
+    await fill(account.secret.toLowerCase().replace(/(.{4})(?=.)/g, "$1 - "));
+    await popup.until(() => document.querySelector('[role="status"]')?.textContent === "Manual fixture 추가됨");
+    assert.deepEqual(plain(await popup.run(readAccounts)), plain([account]));
+    assert.deepEqual(await popup.run(() => chrome.storage.local.get()), {});
+  } finally {
+    await fresh.close();
+  }
 });

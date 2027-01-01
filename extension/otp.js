@@ -91,6 +91,18 @@ export function readLines(text) {
   return read;
 }
 
+const normalizeSecret = (key) => key.replace(/[\s-]/g, "").toUpperCase();
+
+export function readSetupKey(name, key) {
+  const issuer = name.trim();
+  const secret = normalizeSecret(key).replace(/=+$/, "");
+  if (!issuer) throw new QrError("계정 이름을 입력해야 함");
+  if (!secret) throw new QrError("설정 키를 입력해야 함");
+  if (!/^[A-Z2-7]+$/.test(secret)) throw new QrError("설정 키에는 영문과 숫자 2~7만 들어감");
+  if (secret.length < 2) throw new QrError("설정 키가 너무 짧음");
+  return account({ issuer, name: "", secret });
+}
+
 function readSetup(url) {
   let label;
   try {
@@ -104,7 +116,7 @@ function readSetup(url) {
   const issuer = given.split("::")[0] || (rest.length ? prefix : "");
   const name = given && label.startsWith(`${given}:`) ? label.slice(given.length + 1) : rest.length ? rest.join(":") : label;
   if (url.host.toLowerCase() !== "totp") return { accounts: [], skipped: [label] };
-  const secret = (url.searchParams.get("secret") || "").replace(/[\s=-]/g, "").toUpperCase();
+  const secret = normalizeSecret(url.searchParams.get("secret") || "").replaceAll("=", "");
   const algorithm = ALGORITHMS[(url.searchParams.get("algorithm") || "SHA1").toUpperCase().replace("-", "")];
   const digits = Number(url.searchParams.get("digits") || 6);
   const period = Number(url.searchParams.get("period") || 30);

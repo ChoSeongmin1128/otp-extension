@@ -128,7 +128,7 @@ at("#start").addEventListener("click", startCamera);
 
 function showImporter() {
   importer.hidden = false;
-  if (!canRead) at(".drop span").textContent = "맥에서 내보낸 파일을 끌어다 놓거나, 붙여넣음";
+  if (!canRead) at(".drop span").textContent = "내보낸 파일을 끌어다 놓거나, 붙여넣음";
   else if (location.hash === "#camera") startCamera();
   else at("#start").hidden = false;
 }
