@@ -153,6 +153,7 @@ test("브라우저에 평문 저장을 막고, 이관 중 멈춰도 비밀번호
   assert.deepEqual(await one.raw(), { accounts: [account] });
   await one.page.run(() => chrome.storage.session.clear());
   await assert.rejects(one.unlock(false, "wrong test password"), /맞지 않거나/);
+  await assert.rejects(one.page.run(async (password) => (await import("./store.js")).resetVault(password), PASSWORD), /여기에서 지울 수 없음/);
   assert.deepEqual(await one.raw(), { accounts: [account] });
   await one.unlock();
   assert.deepEqual((await one.read()).accounts, [account]);

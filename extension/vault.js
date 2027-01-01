@@ -4,9 +4,10 @@ const { session } = chrome.storage;
 const KIND = "codetap-vault";
 
 export class VaultLocked extends Error {
-  constructor(setup = false) {
+  constructor(setup = false, canReset = false) {
     super(setup ? "보관함 비밀번호를 먼저 만듦" : "보관함을 먼저 열어야 함");
     this.setup = setup;
+    this.canReset = canReset;
   }
 }
 
@@ -79,7 +80,7 @@ export async function readAccounts(sealed, password, unlock = false) {
   }
 
   const { vaultKey } = await session.get("vaultKey");
-  if (vaultKey?.salt !== sealed.salt) throw new VaultLocked();
+  if (vaultKey?.salt !== sealed.salt) return null;
   const key = await importKey(decode(vaultKey.material));
   return { key, accounts: await decrypt(sealed, key) };
 }
@@ -100,4 +101,12 @@ export async function create(accounts, password) {
   } finally {
     material.fill(0);
   }
+}
+
+export async function reset(sealed, password) {
+  const { vaultKey } = await session.get("vaultKey");
+  if (sealed?.kind !== KIND || sealed.transferring || vaultKey?.salt === sealed.salt) {
+    throw new Error("보관함 상태가 바뀜. 확장을 다시 열어 확인함");
+  }
+  await create([], password);
 }

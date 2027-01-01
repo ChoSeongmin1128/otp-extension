@@ -99,6 +99,7 @@ function sharedStore({ data, failure }) {
 
 async function openVault(sealed, legacy, password) {
   const opened = await vault.readAccounts(sealed, password, password !== undefined);
+  if (!opened) throw new vault.VaultLocked(false, !sealed.transferring && legacy === undefined);
   if (legacy !== undefined) {
     if (JSON.stringify(opened.accounts) !== JSON.stringify(legacy)) throw new StoreError("이관한 계정과 기존 계정이 달라 원본을 남김");
     await local.clear();
@@ -163,6 +164,12 @@ export const unlock = (password, setup = false) => inTurn(async () => {
     await vault.create(legacy ?? [], password);
     if (legacy !== undefined) await local.clear();
   }
+});
+
+export const resetVault = (password) => inTurn(async () => {
+  const { accounts: legacy, shared } = await local.get(["accounts", "shared"]);
+  if (legacy !== undefined || shared) throw new StoreError("옮기는 중이거나 OS에 저장한 계정은 여기에서 지울 수 없음");
+  await vault.reset(await vault.readRecord(), password);
 });
 
 // 다른 화면이나 프로필에서 이미 지운 계정이면 됐다고 하지 않는다.

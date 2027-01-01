@@ -53,6 +53,7 @@ before(async () => {
   extension = testExtension(folder);
   ({ id } = await browser.send("Extensions.loadUnpacked", { path: extension }));
   const popup = await extensionPage("popup.html");
+  assert.doesNotMatch(await text(popup), /^false$/m);
   await click(popup, "계정 추가");
   if (!qr.skip) {
     await click(popup, "이 페이지의 QR 읽기");
@@ -455,10 +456,41 @@ test("브라우저를 다시 켜면 팝업과 가져오기 탭이 모두 잠기�
   await importer.until(() => document.querySelector("#unlock input"));
   assert.equal(await importer.run(() => document.querySelector("#import").hidden), true);
   await enterPasswords(popup, "wrong vault password");
-  await popup.until(() => document.querySelector("details:not([hidden])"));
+  await popup.until(() => [...document.querySelectorAll("button:not([hidden])")].some((button) => button.textContent === "비밀번호를 잊음"));
   await enterPasswords(popup, VAULT_PASSWORD);
   await popup.until(() => document.querySelector('input[type="search"]'));
   const ready = await extensionPage("import.html#file");
   assert.equal(await ready.run(() => document.querySelector("#unlock").hidden), true);
   assert.deepEqual(await stored(), before);
+});
+
+test("비밀번호 분실 도움말에서 돌아가면 계정이 보존되고 새 비밀번호를 확정해야 빈 보관함이 열린다", async () => {
+  const before = await stored();
+  const page = await extensionPage("fixture.html");
+  await page.run(() => chrome.storage.session.clear());
+  const popup = await extensionPage("popup.html");
+  await enterPasswords(popup, "wrong vault password");
+  await popup.until(() => document.querySelector("form [role=alert]")?.innerText.includes("맞지 않거나"));
+  await click(popup, "비밀번호를 잊음");
+  assert.doesNotMatch(await text(popup), /^false$/m);
+  await click(popup, "지우고 새로 시작");
+  await click(popup, "뒤로");
+  await click(popup, "뒤로");
+  await enterPasswords(popup, VAULT_PASSWORD);
+  await popup.until(() => document.querySelector('input[type="search"]'));
+  assert.deepEqual(await stored(), before);
+
+  await page.run(() => chrome.storage.session.clear());
+  const locked = await extensionPage("popup.html");
+  await enterPasswords(locked, "wrong vault password");
+  await locked.until(() => document.querySelector("form [role=alert]")?.innerText.includes("맞지 않거나"));
+  await click(locked, "비밀번호를 잊음");
+  await click(locked, "지우고 새로 시작");
+  const replacement = "replacement test password";
+  await enterPasswords(locked, replacement, "another test password");
+  await locked.until(() => document.querySelector("form [role=alert]")?.innerText.includes("두 비밀번호가 다름"));
+  await enterPasswords(locked, replacement, replacement);
+  await locked.until(() => document.querySelector('input[type="search"]'));
+  assert.deepEqual(await stored(), []);
+  assert.deepEqual(await page.run(() => chrome.storage.local.get()), {});
 });

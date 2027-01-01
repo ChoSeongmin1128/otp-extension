@@ -2,7 +2,7 @@ import { MIN_PASSWORD, randomPassword, writeBackup } from "./backup.js";
 import { codeFor, phoneLinks, QrError, readQr, secondsLeft } from "./otp.js";
 import { canRead, readImage } from "./qr.js";
 import * as store from "./store.js";
-import { form, h, icon, password, vaultForm, vaultTitle } from "./ui.js";
+import { form, h, icon, password, vaultScreen } from "./ui.js";
 
 let accounts = [];
 let place = "";
@@ -13,7 +13,7 @@ let timer = 0;
 
 function show(...children) {
   document.body.classList.remove("wide");
-  document.body.replaceChildren(...children.flat());
+  document.body.replaceChildren(...children.flat().filter((child) => child !== false));
   document.body.querySelector("[autofocus], input")?.focus();
   tick();
 }
@@ -113,13 +113,16 @@ async function loadAccounts() {
   ({ accounts, place, browserOnly, setup } = await store.read());
 }
 
-function showVault(create, after = showList, back) {
-  const heading = back ? titleBar(vaultTitle(create), back) : h("header", { className: "bar" }, h("h1", {}, vaultTitle(create)));
-  show(heading, vaultForm(create, async (value) => {
-    await store.unlock(value, create);
+function showVault(create, after = showList, back, canReset = false) {
+  const finish = async () => {
     await loadAccounts();
     await after();
-  }), store.needsReload && reloadNotice());
+  };
+  vaultScreen(create, canReset, {
+    unlock: async (value) => { await store.unlock(value, create); await finish(); },
+    reset: async (value) => { await store.resetVault(value); await finish(); },
+    mount: (title, body, previous = back) => show(previous ? titleBar(title, previous) : h("header", { className: "bar" }, h("h1", {}, title)), body, store.needsReload && reloadNotice()),
+  });
 }
 
 const openTab = (path) => { chrome.tabs.create({ url: path }); window.close(); };
@@ -320,6 +323,6 @@ try {
   await loadAccounts();
   showList();
 } catch (error) {
-  if (error instanceof store.VaultLocked) showVault(error.setup);
+  if (error instanceof store.VaultLocked) showVault(error.setup, showList, undefined, error.canReset);
   else show(h("p", { className: "form message bad", role: "alert" }, error.message));
 }

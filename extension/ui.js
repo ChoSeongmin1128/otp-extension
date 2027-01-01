@@ -64,26 +64,33 @@ export function form(children, submit) {
   return element;
 }
 
-export const vaultTitle = (setup) => setup ? "보관함 비밀번호 만들기" : "보관함 열기";
-
-export function vaultForm(setup, submit) {
+function vaultForm(setup, submit, { forgot, replace = false } = {}) {
   const label = setup ? `비밀번호(${MIN_PASSWORD}자 이상)` : "보관함 비밀번호";
   const input = setup ? password(label, { autofocus: true, minLength: MIN_PASSWORD }) : password(label, { autofocus: true });
   const again = setup && password("비밀번호 확인");
-  const help = h("details", { hidden: true }, h("summary", {}, "비밀번호를 잊음"),
-    h("p", { className: "message" }, "이 보관함의 비밀번호는 복구할 수 없음. 암호화 백업이 있으면 백업 비밀번호로 계정을 다시 가져올 수 있음."));
+  const help = forgot && h("button", { className: "plain", type: "button", hidden: true, onclick: forgot }, "비밀번호를 잊음");
+  const labelSubmit = replace ? "기존 보관함 지우고 만들기" : setup ? "만들고 계속" : "열기";
+  const message = replace ? "새 보관함을 만들면 이 브라우저의 이전 계정을 되돌릴 수 없음."
+    : "브라우저를 다시 켰을 때 필요함. 비밀번호를 잊으면 저장한 계정을 열 수 없음.";
   return form([
-    h("p", { className: "message" }, setup
-      ? "이 브라우저에 저장하는 계정이 비밀번호로 보호됨. 비밀번호는 복구할 수 없음."
-      : "브라우저를 다시 켰거나 확장이 갱신되면 비밀번호를 한 번 입력함."),
-    input, again, h("button", { className: "main" }, setup ? "만들기" : "열기"), help,
+    input, again, setup && h("p", { className: "message" }, message),
+    h("button", { className: replace ? "main danger" : "main" }, labelSubmit), help,
   ], async () => {
     if (again && input.value !== again.value) throw new Error("두 비밀번호가 다름");
     try {
       await submit(input.value);
     } catch (error) {
-      help.hidden = setup;
+      if (help) help.hidden = false;
       throw error;
     }
   });
+}
+
+export function vaultScreen(setup, canReset, { unlock, reset, mount }) {
+  const show = () => mount(setup ? "보관함 비밀번호 만들기" : "보관함 열기", vaultForm(setup, unlock, { forgot: !setup && recovery }));
+  const recovery = () => mount("비밀번호를 잊음", h("div", { className: "form" },
+    h("p", {}, "비밀번호는 복구할 수 없음. 암호화 백업을 열거나 각 서비스에서 계정을 다시 등록할 수 있음."),
+    canReset && h("button", { className: "main danger", type: "button", onclick: replacement }, "지우고 새로 시작")), show);
+  const replacement = () => mount("새 보관함 만들기", vaultForm(true, reset, { replace: true }), recovery);
+  show();
 }

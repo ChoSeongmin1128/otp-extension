@@ -2,7 +2,7 @@ import { readBackup } from "./backup.js";
 import { QrError, readLines, readQr } from "./otp.js";
 import { canRead, readCodes, readImage } from "./qr.js";
 import * as store from "./store.js";
-import { form, h, password, vaultForm, vaultTitle } from "./ui.js";
+import { form, h, password, vaultScreen } from "./ui.js";
 
 const at = (selector) => document.querySelector(selector);
 const results = at(".results");
@@ -133,17 +133,24 @@ function showImporter() {
   else at("#start").hidden = false;
 }
 
-function showUnlock(setup) {
+function showUnlock(setup, canReset = false) {
   const unlock = at("#unlock");
-  unlock.replaceChildren(h("h2", {}, vaultTitle(setup)), vaultForm(setup, async (password) => {
-    await store.unlock(password, setup);
+  const finish = async () => {
     await store.read();
     unlock.replaceChildren();
     unlock.hidden = true;
     showImporter();
-  }));
+  };
   unlock.hidden = false;
-  unlock.querySelector("input").focus();
+  vaultScreen(setup, canReset, {
+    unlock: async (value) => { await store.unlock(value, setup); await finish(); },
+    reset: async (value) => { await store.resetVault(value); await finish(); },
+    mount: (title, body, previous) => {
+      const back = previous && h("button", { className: "plain", type: "button", onclick: previous }, "뒤로");
+      unlock.replaceChildren(h("h2", {}, title), body, ...(back ? [back] : []));
+      (unlock.querySelector("input, button") ?? unlock.querySelector("h2")).focus();
+    },
+  });
 }
 
 try {
@@ -151,7 +158,7 @@ try {
   if (setup) showUnlock(true);
   else showImporter();
 } catch (error) {
-  if (error instanceof store.VaultLocked) showUnlock(error.setup);
+  if (error instanceof store.VaultLocked) showUnlock(error.setup, error.canReset);
   else {
     const message = at("#storage-problem");
     message.textContent = error.message;
